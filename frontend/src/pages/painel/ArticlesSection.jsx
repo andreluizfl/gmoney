@@ -30,8 +30,10 @@ const BLOCOS = [
   { kind: 'heading', label: 'Seção' },
   { kind: 'quote', label: 'Citação' },
   { kind: 'list', label: 'Lista' },
+  { kind: 'text_image', label: 'Texto + imagem' },
   { kind: 'image', label: 'Imagem' },
   { kind: 'video', label: 'Vídeo' },
+  { kind: 'table', label: 'Tabela' },
   { kind: 'divider', label: 'Divisor' },
 ];
 
@@ -52,6 +54,12 @@ function blocoVazio(kind) {
     text: '',
     heading_level: 2,
     items: '',
+    rows: [
+      ['', ''],
+      ['', ''],
+    ],
+    has_header: true,
+    image_side: 'right',
     video_url: '',
     video_url_atual: '',
     image_url: '',
@@ -71,6 +79,28 @@ function blocoVazio(kind) {
 function blocoDoBackend(b) {
   const items = b.data && Array.isArray(b.data.items) ? b.data.items.join('\n') : '';
   const giftObj = b.gift || b.gift_panel_preview || null;
+
+  /* Tabela: data.rows é uma lista de listas de células. Retangulariza para a
+     grade do editor não quebrar se o backend devolver linhas de tamanhos
+     diferentes. */
+  const linhas = b.data && Array.isArray(b.data.rows) ? b.data.rows : [];
+  const colunas = linhas.reduce(
+    (max, row) => Math.max(max, Array.isArray(row) ? row.length : 0),
+    0
+  );
+  const rows = linhas.length
+    ? linhas.map((row) => {
+        const cells = Array.isArray(row)
+          ? row.map((cell) => (cell === null || cell === undefined ? '' : String(cell)))
+          : [];
+        while (cells.length < colunas) cells.push('');
+        return cells;
+      })
+    : [
+        ['', ''],
+        ['', ''],
+      ];
+
   return {
     key: novaChave(),
     id: b.id || null,
@@ -78,6 +108,9 @@ function blocoDoBackend(b) {
     text: b.text || '',
     heading_level: b.heading_level || 2,
     items,
+    rows,
+    has_header: b.data && b.data.has_header === false ? false : true,
+    image_side: b.data && b.data.image_side === 'left' ? 'left' : 'right',
     video_url: b.video_url || '',
     video_url_atual: b.video_file_url || '',
     image_url: b.image_url || '',
@@ -118,6 +151,37 @@ function blocoParaPayload(b) {
     };
   }
 
+  /* Texto + imagem: o texto é obrigatório; a imagem vai pelo endpoint de
+     mídia do bloco, depois que o bloco existir. A posição fica em data. */
+  if (b.kind === 'text_image') {
+    const texto = String(b.text || '').trim();
+    if (!texto) return null;
+    return {
+      kind: 'text_image',
+      text: texto,
+      data: { image_side: b.image_side === 'left' ? 'left' : 'right' },
+      image_alt: String(b.image_alt || '').trim(),
+      image_caption: String(b.image_caption || '').trim(),
+      ...id,
+    };
+  }
+
+  /* Tabela: linhas vazias são descartadas e todas ficam com o mesmo número de
+     colunas. data.rows é o formato lido pelo site. */
+  if (b.kind === 'table') {
+    const linhas = (b.rows || [])
+      .map((row) => (row || []).map((cell) => String(cell ?? '').trim()))
+      .filter((row) => row.some((cell) => cell !== ''));
+    if (!linhas.length) return null;
+    const colunas = linhas.reduce((max, row) => Math.max(max, row.length), 0);
+    const rows = linhas.map((row) => [...row, ...Array(colunas - row.length).fill('')]);
+    return {
+      kind: 'table',
+      data: { rows, has_header: b.has_header !== false },
+      ...id,
+    };
+  }
+
   if (b.kind === 'video') {
     const url = String(b.video_url || '').trim();
     if (!url && !b.videoFile && !b.video_url_atual) return null;
@@ -146,6 +210,63 @@ function previewImagemBloco(b) {
   if (b.imageFile) return URL.createObjectURL(b.imageFile);
   if (b.imageRemove) return '';
   return b.image_url ? mediaUrl(b.image_url) : '';
+}
+
+/* Campos de imagem do bloco (usados pelo bloco Imagem e pelo Texto + imagem).
+   O arquivo sobe em requisição própria, depois que o bloco existe. */
+function CamposImagem({ bloco: b, onChange }) {
+  const preview = previewImagemBloco(b);
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-3">
+        <div className="h-24 w-40 shrink-0 overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950">
+          {preview ? (
+            <img src={preview} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <span className="flex h-full w-full items-center justify-center text-[11px] text-neutral-600">
+              sem imagem
+            </span>
+          )}
+        </div>
+        <div className="flex flex-col gap-2">
+          <input
+            type="file"
+            accept="image/*"
+            onChange={(e) =>
+              onChange({ imageFile: e.target.files?.[0] || null, imageRemove: false })
+            }
+            className="text-xs text-neutral-400"
+          />
+          {(b.image_url || b.imageFile) && (
+            <button
+              type="button"
+              onClick={() => onChange({ imageFile: null, imageRemove: true })}
+              className="w-fit rounded-lg border border-red-900 px-2.5 py-1 text-[11px] text-red-300 hover:bg-red-950/60"
+            >
+              Remover imagem
+            </button>
+          )}
+        </div>
+      </div>
+      {b.imageRemove && (
+        <p className="text-[11px] text-yellow-400">
+          A imagem será removida do bloco (e do servidor) ao salvar.
+        </p>
+      )}
+      <input
+        className={inputCls}
+        value={b.image_alt}
+        onChange={(e) => onChange({ image_alt: e.target.value })}
+        placeholder="Texto alternativo (acessibilidade e SEO)"
+      />
+      <input
+        className={inputCls}
+        value={b.image_caption}
+        onChange={(e) => onChange({ image_caption: e.target.value })}
+        placeholder="Legenda da imagem (opcional)"
+      />
+    </div>
+  );
 }
 
 /* ------------------------------- formulário ------------------------------- */
@@ -191,6 +312,34 @@ function ArticleForm({ initial, onCancel, onSave }) {
       [next[i], next[j]] = [next[j], next[i]];
       return next;
     });
+
+  /* ------------------------------ tabela ------------------------------ */
+
+  const setTabela = (key, fn) =>
+    setBlocos((prev) =>
+      prev.map((b) => (b.key === key ? { ...b, rows: fn(b.rows || []) } : b))
+    );
+
+  const addLinhaTabela = (key) =>
+    setTabela(key, (rows) => {
+      const colunas = rows.length ? Math.max(...rows.map((r) => (r || []).length)) : 2;
+      return [...rows, Array.from({ length: Math.max(colunas, 1) }, () => '')];
+    });
+
+  const addColunaTabela = (key) =>
+    setTabela(key, (rows) =>
+      rows.length ? rows.map((r) => [...(r || []), '']) : [['', '']]
+    );
+
+  const removeLinhaTabela = (key, index) =>
+    setTabela(key, (rows) => (rows.length <= 1 ? rows : rows.filter((_, i) => i !== index)));
+
+  const setCelulaTabela = (key, rowIndex, colIndex, value) =>
+    setTabela(key, (rows) =>
+      rows.map((r, i) =>
+        i === rowIndex ? (r || []).map((cell, c) => (c === colIndex ? value : cell)) : r
+      )
+    );
 
   async function submit(e) {
     e.preventDefault();
@@ -415,9 +564,13 @@ function ArticleForm({ initial, onCancel, onSave }) {
       </div>
 
       {/* CONTEÚDO */}
-      <div>
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <label className={labelCls}>Conteúdo do artigo</label>
+      <div className="rounded-xl border border-neutral-800 bg-neutral-950/40">
+        {/* TOOLBOX FIXO: os botões ficam sempre à vista; o conteúdo rola abaixo */}
+        <div className="sticky top-0 z-10 rounded-t-xl border-b border-neutral-800 bg-neutral-900/95 p-3 backdrop-blur">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <label className={labelCls}>Conteúdo do artigo</label>
+            <span className="text-[11px] text-neutral-500">{blocos.length} bloco(s)</span>
+          </div>
           <div className="flex flex-wrap gap-2">
             {BLOCOS.map((b) => (
               <button
@@ -432,7 +585,8 @@ function ArticleForm({ initial, onCancel, onSave }) {
           </div>
         </div>
 
-        <div className="space-y-3">
+        {/* JANELA ROLÁVEL: o conteúdo cresce aqui dentro, sem empurrar a barra */}
+        <div className="max-h-[55vh] min-h-[180px] space-y-3 overflow-y-auto p-3">
           {blocos.map((b, i) => (
             <div key={b.key} className="rounded-lg border border-neutral-800 bg-neutral-950/60 p-3">
               <div className="mb-2 flex items-center justify-between">
@@ -516,59 +670,49 @@ function ArticleForm({ initial, onCancel, onSave }) {
                 />
               )}
 
-              {b.kind === 'image' && (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-3">
-                    <div className="h-24 w-40 shrink-0 overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950">
-                      {previewImagemBloco(b) ? (
-                        <img src={previewImagemBloco(b)} alt="" className="h-full w-full object-cover" />
-                      ) : (
-                        <span className="flex h-full w-full items-center justify-center text-[11px] text-neutral-600">
-                          sem imagem
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-col gap-2">
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) =>
-                          setBloco(b.key, {
-                            imageFile: e.target.files?.[0] || null,
-                            imageRemove: false,
-                          })
-                        }
-                        className="text-xs text-neutral-400"
-                      />
-                      {(b.image_url || b.imageFile) && (
+              {b.kind === 'text_image' && (
+                <div className="space-y-3">
+                  <div>
+                    <label className={labelCls}>Texto ao lado da imagem *</label>
+                    <textarea
+                      rows={6}
+                      className={inputCls}
+                      value={b.text}
+                      onChange={(e) => setBloco(b.key, { text: e.target.value })}
+                      placeholder="Escreva o texto que acompanha a imagem"
+                    />
+                  </div>
+
+                  <div>
+                    <label className={labelCls}>Posição da imagem</label>
+                    <div className="flex gap-2">
+                      {[
+                        { value: 'left', label: 'Imagem à esquerda' },
+                        { value: 'right', label: 'Imagem à direita' },
+                      ].map((opt) => (
                         <button
+                          key={opt.value}
                           type="button"
-                          onClick={() => setBloco(b.key, { imageFile: null, imageRemove: true })}
-                          className="w-fit rounded-lg border border-red-900 px-2.5 py-1 text-[11px] text-red-300 hover:bg-red-950/60"
+                          onClick={() => setBloco(b.key, { image_side: opt.value })}
+                          aria-pressed={b.image_side === opt.value}
+                          className={`flex-1 rounded-lg border px-3 py-2 text-xs transition ${
+                            b.image_side === opt.value
+                              ? 'border-[#D4AF37] bg-[#D4AF37]/10 text-[#D4AF37]'
+                              : 'border-neutral-700 text-neutral-400 hover:border-[#D4AF37]/50'
+                          }`}
                         >
-                          Remover imagem
+                          {opt.label}
                         </button>
-                      )}
+                      ))}
                     </div>
                   </div>
-                  {b.imageRemove && (
-                    <p className="text-[11px] text-yellow-400">
-                      A imagem será removida do bloco (e do servidor) ao salvar.
-                    </p>
-                  )}
-                  <input
-                    className={inputCls}
-                    value={b.image_alt}
-                    onChange={(e) => setBloco(b.key, { image_alt: e.target.value })}
-                    placeholder="Texto alternativo (acessibilidade e SEO)"
-                  />
-                  <input
-                    className={inputCls}
-                    value={b.image_caption}
-                    onChange={(e) => setBloco(b.key, { image_caption: e.target.value })}
-                    placeholder="Legenda da imagem (opcional)"
-                  />
+
+                  <CamposImagem bloco={b} onChange={(patch) => setBloco(b.key, patch)} />
                 </div>
+              )}
+
+              {b.kind === 'image' && (
+                <CamposImagem bloco={b} onChange={(patch) => setBloco(b.key, patch)} />
               )}
 
               {b.kind === 'video' && (
@@ -607,6 +751,78 @@ function ArticleForm({ initial, onCancel, onSave }) {
                 </div>
               )}
 
+              {b.kind === 'table' && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => addLinhaTabela(b.key)}
+                      className="rounded border border-neutral-700 px-2 py-0.5 text-neutral-300 hover:border-[#D4AF37] hover:text-[#D4AF37]"
+                    >
+                      + Linha
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addColunaTabela(b.key)}
+                      className="rounded border border-neutral-700 px-2 py-0.5 text-neutral-300 hover:border-[#D4AF37] hover:text-[#D4AF37]"
+                    >
+                      + Coluna
+                    </button>
+                    <label className="ml-auto flex items-center gap-2 text-neutral-300">
+                      <input
+                        type="checkbox"
+                        checked={b.has_header !== false}
+                        onChange={(e) => setBloco(b.key, { has_header: e.target.checked })}
+                        className="h-4 w-4 accent-[#D4AF37]"
+                      />
+                      Primeira linha é cabeçalho
+                    </label>
+                  </div>
+
+                  <div className="overflow-x-auto rounded-lg border border-neutral-800">
+                    <table className="w-full text-xs">
+                      <tbody>
+                        {(b.rows || []).map((row, r) => (
+                          <tr key={r} className="border-b border-neutral-800 last:border-b-0">
+                            <td className="w-8 border-r border-neutral-800 bg-neutral-950/60 px-1 text-center text-[10px] text-neutral-500">
+                              {r + 1}
+                            </td>
+                            {(row || []).map((cell, c) => (
+                              <td key={c} className="border-r border-neutral-800 p-1 last:border-r-0">
+                                <input
+                                  className="w-full min-w-[90px] rounded bg-transparent px-2 py-1 text-xs text-neutral-100 focus:bg-neutral-800 focus:outline-none"
+                                  value={cell}
+                                  onChange={(e) => setCelulaTabela(b.key, r, c, e.target.value)}
+                                  placeholder={
+                                    r === 0 && b.has_header !== false ? `Coluna ${c + 1}` : ''
+                                  }
+                                />
+                              </td>
+                            ))}
+                            <td className="w-8 text-center">
+                              <button
+                                type="button"
+                                onClick={() => removeLinhaTabela(b.key, r)}
+                                disabled={(b.rows || []).length <= 1}
+                                className="px-1 text-red-400 disabled:opacity-30"
+                                title="Remover linha"
+                              >
+                                ✕
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <p className="text-[11px] text-neutral-600">
+                    Edite cada célula na grade. Linhas vazias são descartadas ao salvar; todas as
+                    linhas ficam com o mesmo número de colunas.
+                  </p>
+                </div>
+              )}
+
               {b.kind === 'product' && (
                 <p className="text-[11px] text-neutral-500">
                   Bloco de produto{b.productNome ? `: ${b.productNome}` : ''}. Editável apenas no
@@ -631,8 +847,8 @@ function ArticleForm({ initial, onCancel, onSave }) {
 
           {blocos.length === 0 && (
             <p className="rounded-lg border border-dashed border-neutral-800 p-4 text-center text-xs text-neutral-500">
-              Use os botões acima para adicionar parágrafos, seções, citações, listas, imagens,
-              vídeos e divisores.
+              Use os botões acima para adicionar parágrafos, seções, citações, listas, texto + imagem,
+              imagens, vídeos, tabelas e divisores.
             </p>
           )}
         </div>

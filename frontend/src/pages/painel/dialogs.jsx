@@ -48,15 +48,7 @@ const ALERT_TONES = {
   },
 };
 
-/* Esc closes any dialog, unless the action is already running. */
-function useEscape(onClose, enabled = true) {
-  useEffect(() => {
-    if (!enabled) return undefined;
-    const onKey = (event) => event.key === 'Escape' && onClose?.();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, enabled]);
-}
+/* O Esc é tratado pelo Modal (./ui.jsx): fecha só o diálogo do topo. */
 
 /* -------------------------------------------------------------------------- */
 /*  ConfirmDialog — decision with consequences (delete, disable, remove)      */
@@ -77,8 +69,6 @@ export function ConfirmDialog({
 }) {
   const toneStyles = TONES[tone] || TONES.danger;
   const Icon = toneStyles.Icon;
-
-  useEscape(onCancel, !busy);
 
   return (
     <Modal title={title} onClose={busy ? () => {} : onCancel}>
@@ -125,8 +115,6 @@ export function AlertDialog({
 }) {
   const toneStyles = ALERT_TONES[tone] || ALERT_TONES.info;
   const Icon = toneStyles.Icon;
-
-  useEscape(onClose);
 
   return (
     <Modal title={title} onClose={onClose}>
@@ -188,8 +176,6 @@ export function PromptDialog({
     inputRef.current?.focus();
     inputRef.current?.select?.();
   }, []);
-
-  useEscape(onCancel, !busy);
 
   function submit(event) {
     event?.preventDefault?.();

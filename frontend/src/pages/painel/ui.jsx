@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 
 export const inputCls =
   'w-full rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-2 text-sm text-white focus:border-[#D4AF37] focus:outline-none';
@@ -14,12 +14,40 @@ export const btnDanger =
 export const btnSection =
   'inline-flex items-center gap-1.5 rounded-lg border border-[#D4AF37]/50 px-3 py-1.5 text-xs font-semibold text-[#D4AF37] transition hover:bg-[#D4AF37] hover:text-black disabled:opacity-40';
 
+/*
+ * Pilha dos modais abertos no painel. O Esc fecha apenas o modal do topo —
+ * um diálogo aberto por cima de um formulário não fecha os dois de uma vez.
+ */
+const modalStack = [];
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const top = modalStack[modalStack.length - 1];
+    if (top) top();
+  });
+}
+
+/*
+ * Regra do painel: o clique no fundo escurecido não fecha o modal (missclick
+ * não descarta o formulário). Fecham apenas o botão "Fechar ✕" (canto superior
+ * direito) e a tecla Esc.
+ */
 export function Modal({ title, onClose, children, wide = false }) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    const entry = () => closeRef.current?.();
+    modalStack.push(entry);
+    return () => {
+      const index = modalStack.indexOf(entry);
+      if (index >= 0) modalStack.splice(index, 1);
+    };
+  }, []);
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 sm:p-8"
-      onClick={onClose}
-    >
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 sm:p-8">
       <div
         className={`w-full ${wide ? 'max-w-3xl' : 'max-w-lg'} rounded-xl border border-neutral-800 bg-neutral-900 p-6`}
         onClick={(e) => e.stopPropagation()}

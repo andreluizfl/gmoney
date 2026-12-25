@@ -13,7 +13,9 @@ function embedUrl(raw) {
   const url = String(raw || '').trim();
   if (!url) return '';
 
-  const yt = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{6,})/i);
+  const yt = url.match(
+    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{6,})/i
+  );
   if (yt) return `https://www.youtube.com/embed/${yt[1]}`;
 
   const vimeo = url.match(/vimeo\.com\/(?:video\/)?(\d+)/i);
@@ -112,6 +114,141 @@ function Block({ block }) {
     );
   }
 
+  if (kind === 'image') {
+    if (!block.image_url) return null;
+    return (
+      <figure key={key} className="my-6">
+        <img
+          src={mediaUrl(block.image_url)}
+          alt={block.image_alt || ''}
+          className="w-full rounded-2xl border border-neutral-800 object-cover"
+        />
+        {block.image_caption && (
+          <figcaption className="mt-2 text-center text-xs text-neutral-500">
+            {block.image_caption}
+          </figcaption>
+        )}
+      </figure>
+    );
+  }
+
+  /* Texto + imagem: texto ao lado da imagem, que fica à esquerda ou à direita. */
+  if (kind === 'text_image') {
+    const lado = block.data?.image_side === 'left' ? 'left' : 'right';
+    const url = block.image_url ? mediaUrl(block.image_url) : '';
+    return (
+      <figure
+        key={key}
+        className={`my-6 flex flex-col gap-4 sm:flex-row ${
+          lado === 'left' ? '' : 'sm:flex-row-reverse'
+        }`}
+      >
+        {url && (
+          <img
+            src={url}
+            alt={block.image_alt || ''}
+            className="w-full rounded-2xl border border-neutral-800 object-cover sm:w-1/2"
+          />
+        )}
+        <figcaption className="flex-1">
+          <p className="whitespace-pre-line text-base leading-relaxed text-neutral-300">
+            {block.text}
+          </p>
+          {block.image_caption && (
+            <p className="mt-2 text-xs text-neutral-500">{block.image_caption}</p>
+          )}
+        </figcaption>
+      </figure>
+    );
+  }
+
+  if (kind === 'video') {
+    const embed = embedUrl(block.video_url);
+    const file = block.video_file_url ? mediaUrl(block.video_file_url) : '';
+    if (!embed && !file) return null;
+    return (
+      <div
+        key={key}
+        className="my-6 overflow-hidden rounded-2xl border border-neutral-800 bg-black"
+      >
+        {embed ? (
+          <div className="aspect-video w-full">
+            <iframe
+              src={embed}
+              title={block.text || 'Vídeo'}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowFullScreen
+              className="h-full w-full"
+            />
+          </div>
+        ) : (
+          <video src={file} controls playsInline className="w-full" />
+        )}
+      </div>
+    );
+  }
+
+  /* Tabela: data.rows é uma lista de listas de células; a primeira linha pode
+     ser o cabeçalho (data.has_header). */
+  if (kind === 'table') {
+    const rows = Array.isArray(block.data?.rows) ? block.data.rows : [];
+    if (!rows.length) return null;
+    const hasHeader = block.data?.has_header !== false;
+    const head = hasHeader ? rows[0] : null;
+    const body = hasHeader ? rows.slice(1) : rows;
+    return (
+      <div key={key} className="my-6 overflow-x-auto rounded-xl border border-neutral-800">
+        <table className="w-full text-sm">
+          {head && (
+            <thead>
+              <tr className="border-b border-neutral-800 bg-neutral-900/60 text-left text-xs uppercase tracking-wider text-neutral-400">
+                {head.map((cell, i) => (
+                  <th key={i} className="px-3 py-2 font-semibold">
+                    {cell}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+          )}
+          <tbody>
+            {body.map((row, r) => (
+              <tr key={r} className="border-b border-neutral-900 last:border-b-0">
+                {row.map((cell, c) => (
+                  <td key={c} className="px-3 py-2 text-neutral-300">
+                    {cell}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  if (kind === 'product' && block.product) {
+    const p = block.product;
+    return (
+      <Link
+        key={key}
+        to={`/produtos?q=${encodeURIComponent(p.name || p.slug)}`}
+        className="my-6 flex items-center justify-between gap-4 rounded-2xl border border-neutral-800 bg-neutral-950/70 p-4 transition hover:border-[#D4AF37]/60"
+      >
+        <div className="min-w-0">
+          <p className="text-xs uppercase tracking-wider text-neutral-500">{p.brand || ''}</p>
+          <p className="text-base font-bold text-neutral-100">{p.name}</p>
+          {p.summary && (
+            <p className="mt-1 line-clamp-2 text-xs text-neutral-500">{p.summary}</p>
+          )}
+        </div>
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-sm font-semibold text-[#D4AF37]">
+          {t('nav.products')}
+          <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
+        </span>
+      </Link>
+    );
+  }
+
   if (kind === 'gift' && (block.gift || block.gift_panel_preview)) {
     const g = block.gift || block.gift_panel_preview;
     return (
@@ -162,7 +299,6 @@ export function ArticlesPage() {
   const { t } = useI18n();
   const location = useLocation();
   const [tag, setTag] = useState(() => new URLSearchParams(location.search).get('tag') || '');
-
   const { data, loading, error, reload } = useAsync(
     () => fetchArticles(tag ? { tag } : undefined),
     [tag]
@@ -208,7 +344,10 @@ export function ArticlesPage() {
         {loading && (
           <div className={GRID_ARTIGOS}>
             {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="h-56 animate-pulse rounded-2xl border border-neutral-900 bg-neutral-900/60" />
+              <div
+                key={i}
+                className="h-56 animate-pulse rounded-2xl border border-neutral-900 bg-neutral-900/60"
+              />
             ))}
           </div>
         )}
@@ -320,7 +459,6 @@ export function ArticlePage() {
         title={`${article.title} | Gmoney Consultoria`}
         description={article.meta_description || article.excerpt || undefined}
       />
-
       <article className="mx-auto max-w-[48rem] px-5 pt-10">
         <Link
           to="/artigos"
@@ -335,7 +473,6 @@ export function ArticlePage() {
         <h1 className="mt-3 text-3xl font-black leading-tight text-[#D4AF37] sm:text-4xl">
           {article.title}
         </h1>
-
         {article.excerpt && <p className="mt-3 text-base text-neutral-400">{article.excerpt}</p>}
 
         {article.cover_url && (

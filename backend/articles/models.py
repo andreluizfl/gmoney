@@ -100,7 +100,10 @@ class Article(TimeStampedModel):
         if not blocks:
             issues.append("Artigo publicado precisa de conteúdo.")
         for block in blocks:
-            if block.kind == ArticleBlock.Kind.IMAGE and not block.image:
+            if (
+                block.kind in {ArticleBlock.Kind.IMAGE, ArticleBlock.Kind.TEXT_IMAGE}
+                and not block.image
+            ):
                 issues.append(f"Bloco {block.position + 1}: imagem sem arquivo.")
             elif (
                 block.kind == ArticleBlock.Kind.VIDEO
@@ -108,6 +111,10 @@ class Article(TimeStampedModel):
                 and not block.video_file
             ):
                 issues.append(f"Bloco {block.position + 1}: vídeo sem URL ou arquivo.")
+            elif block.kind == ArticleBlock.Kind.TABLE:
+                rows = block.data.get("rows") if isinstance(block.data, dict) else None
+                if not isinstance(rows, list) or not rows:
+                    issues.append(f"Bloco {block.position + 1}: tabela sem linhas.")
         return issues
 
     def table_of_contents(self):
@@ -131,11 +138,20 @@ class Article(TimeStampedModel):
                 ArticleBlock.Kind.PARAGRAPH,
                 ArticleBlock.Kind.QUOTE,
                 ArticleBlock.Kind.LIST,
+                ArticleBlock.Kind.TEXT_IMAGE,
+                ArticleBlock.Kind.TABLE,
             ]
         )
         for block in blocks:
             if block.kind == ArticleBlock.Kind.LIST and isinstance(block.data, dict):
                 text = " ".join(str(item) for item in block.data.get("items", []))
+            elif block.kind == ArticleBlock.Kind.TABLE and isinstance(block.data, dict):
+                text = " ".join(
+                    str(cell)
+                    for row in block.data.get("rows", [])
+                    if isinstance(row, list)
+                    for cell in row
+                )
             else:
                 text = block.text or ""
             words += len(re.findall(r"\w+", text))
@@ -152,7 +168,9 @@ class ArticleBlock(models.Model):
         QUOTE = "quote", "Citação"
         LIST = "list", "Lista"
         IMAGE = "image", "Imagem"
+        TEXT_IMAGE = "text_image", "Texto + imagem"
         VIDEO = "video", "Vídeo"
+        TABLE = "table", "Tabela"
         PRODUCT = "product", "Produto"
         GIFT = "gift", "Carrossel de presentes"
         DIVIDER = "divider", "Divisor"
@@ -203,12 +221,30 @@ class ArticleBlock(models.Model):
             self.Kind.HEADING,
             self.Kind.PARAGRAPH,
             self.Kind.QUOTE,
+            self.Kind.TEXT_IMAGE,
         } and not (self.text or "").strip():
             raise ValidationError({"text": "Este bloco exige texto."})
+        if self.kind == self.Kind.TEXT_IMAGE and isinstance(self.data, dict):
+            side = self.data.get("image_side", "right")
+            if side not in {"left", "right"}:
+                raise ValidationError(
+                    {"data": "Posição da imagem deve ser 'left' ou 'right'."}
+                )
         if self.kind == self.Kind.LIST:
             items = self.data.get("items") if isinstance(self.data, dict) else None
             if not items:
                 raise ValidationError({"data": "Lista exige data.items com pelo menos um item."})
+        if self.kind == self.Kind.TABLE:
+            rows = self.data.get("rows") if isinstance(self.data, dict) else None
+            if not isinstance(rows, list) or not rows:
+                raise ValidationError(
+                    {"data": "Tabela exige data.rows com pelo menos uma linha."}
+                )
+            for row in rows:
+                if not isinstance(row, list):
+                    raise ValidationError(
+                        {"data": "Cada linha da tabela precisa ser uma lista de células."}
+                    )
         if self.kind == self.Kind.VIDEO and self.video_url:
             if not self.video_url.startswith(("http://", "https://")):
                 raise ValidationError({"video_url": "URL de vídeo inválida."})
@@ -234,7 +270,7 @@ class ArticleBlock(models.Model):
 
         # Limpa mídia/dados que não pertencem ao tipo atual do bloco.
         # O sinal pre_save de articles/signals.py apaga o arquivo órfão do storage.
-        if self.kind != self.Kind.IMAGE:
+        if self.kind not in {self.Kind.IMAGE, self.Kind.TEXT_IMAGE}:
             self.image = None
             self.image_alt = ""
             self.image_caption = ""
