@@ -1,0 +1,19 @@
+# Ambiente virtual Python no backend
+backend/venv_gmoney/
+backend/.env
+backend/*.env
+backend/!.env.example
+
+anotações.txt
+
+# Python — bytecode e caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Dependências do Node no frontend
+frontend/node_modules/

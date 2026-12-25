@@ -1,0 +1,9 @@
+Django>=5.2,<5.3
+djangorestframework>=3.16,<3.17
+psycopg[binary]>=3.2,<3.3
+dj-database-url>=2.3,<3
+python-dotenv>=1.1,<2
+Pillow>=11,<12
+gunicorn>=23,<24
+django-allauth
+dj-rest-auth
