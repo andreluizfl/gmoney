@@ -6,10 +6,10 @@ import { useLogoEffect } from '../lib/logoEffect';
  * key and/or transparency gradient). When no effect is enabled it renders the
  * original image, so PNGs with an alpha channel keep their own transparency.
  */
-export default function BrandLogo({ src, alt, effect, className, style, ...rest }) {
+export default function BrandLogo({ src, alt = '', effect, className, style, ...rest }) {
   const resolved = useLogoEffect(src, effect);
 
-  if (!resolved) return null;
+  if (!src || !resolved) return null;
 
   return (
     <img

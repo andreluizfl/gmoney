@@ -33,6 +33,15 @@ function mensagemDeErro(erro) {
   return erro.status ? `${base} (HTTP ${erro.status})` : base;
 }
 
+/* O protocolo é prefixo padrão: o usuário digita "www.amazon.com.br" e o
+   endereço vai para o banco como "https://www.amazon.com.br". */
+function comProtocolo(valor) {
+  const raw = String(valor || '').trim();
+  if (!raw) return '';
+  if (raw.includes('://')) return raw;
+  return `https://${raw.replace(/^\/+/, '')}`;
+}
+
 export default function StoresSection() {
   const { data, loading, error, reload } = useAsync(() => fetchStores(), []);
   const lojas = data || [];
@@ -179,7 +188,7 @@ export default function StoresSection() {
 
     const payload = {
       name: form.name.trim(),
-      website_url: form.website_url.trim(),
+      website_url: comProtocolo(form.website_url),
       url_pattern: form.url_pattern.trim(),
       auto_match_enabled: Boolean(form.auto_match_enabled),
       enforce_url_match: Boolean(form.enforce_url_match),
@@ -442,11 +451,13 @@ export default function StoresSection() {
                 className={inputCls}
                 value={form.website_url}
                 onChange={(e) => set('website_url', e.target.value)}
-                placeholder="https://www.amazon.com.br"
+                onBlur={(e) => set('website_url', comProtocolo(e.target.value))}
+                placeholder="www.amazon.com.br"
               />
               <p className="mt-1 text-[11px] text-neutral-600">
-                O domínio do site é cadastrado automaticamente como principal, se a lista abaixo
-                estiver vazia.
+                Pode digitar só o domínio: o protocolo (https://) é um prefixo padrão e é
+                completado automaticamente. O domínio do site é cadastrado automaticamente como
+                principal, se a lista abaixo estiver vazia.
               </p>
             </div>
 
@@ -544,7 +555,7 @@ export default function StoresSection() {
                 className={inputCls}
                 value={form.url_pattern}
                 onChange={(e) => set('url_pattern', e.target.value)}
-                placeholder="^https://www\\.amazon\\.com\\.br/.*/dp/"
+                placeholder="^https://www\.amazon\.com\.br/.*/dp/"
               />
               <p className="mt-1 text-[11px] text-neutral-600">
                 Aplicado à URL do link de afiliado. Deixe vazio para casar apenas por domínio.

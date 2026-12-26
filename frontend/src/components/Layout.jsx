@@ -71,14 +71,15 @@ function Footer() {
       <div className="mx-auto flex max-w-[72rem] flex-col gap-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="max-w-md text-center sm:text-left">
-            {logo ? (
+            {logo && (
               <img
                 src={logo}
                 alt={nome}
                 className="mx-auto h-8 w-auto max-w-[160px] object-contain sm:mx-0"
               />
-            ) : (
-              <p className="text-sm font-bold text-[#D4AF37]">{nome}</p>
+            )}
+            {nome && (
+              <p className={`text-sm font-bold text-[#D4AF37] ${logo ? 'mt-2' : ''}`}>{nome}</p>
             )}
             {(s.tagline || '').trim() && (
               <p className="mt-1 text-xs text-neutral-500">{(s.tagline || '').trim()}</p>

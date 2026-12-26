@@ -18,6 +18,10 @@ class SiteSettings(SingletonModel, TimeStampedModel):
         TO_BOTTOM_LEFT = "to bottom left", "Para baixo e à esquerda"
         TO_TOP_LEFT = "to top left", "Para cima e à esquerda"
 
+    class ClipType(models.TextChoices):
+        RADIAL = "radial", "Radial (círculo)"
+        SQUARE = "square", "Quadrangular (quadrado)"
+
     site_name = models.CharField(max_length=120, default="GMONEY Consultoria")
     tagline = models.CharField(max_length=200, blank=True)
 
@@ -35,50 +39,109 @@ class SiteSettings(SingletonModel, TimeStampedModel):
     favicon = models.ImageField(upload_to="branding/", blank=True, null=True)
 
     # ------------------------------------------------------------------ #
-    # Logo transparency
+    # Transparência do logo — configuração INDIVIDUAL por logo
     #
     # PNGs with an alpha channel already carry their own transparency and are
-    # rendered untouched. For logos without alpha, two effects can be applied
+    # rendered untouched. For logos without alpha, three effects can be applied
     # in the browser (see frontend/src/lib/logoEffect.js):
     #   * chroma key — removes a single background colour;
-    #   * transparency gradient — linear (8 directions) or radial.
+    #   * transparency gradient — linear (8 directions) or radial;
+    #   * clip — recorta o logo em círculo (radial) ou quadrado (quadrangular).
+    #
+    # A logo principal (home) e a secundária (navbar) têm cada uma os seus
+    # próprios campos, com o prefixo do campo de imagem correspondente.
     # ------------------------------------------------------------------ #
 
-    logo_chroma_enabled = models.BooleanField(
+    # Logo principal ---------------------------------------------------- #
+    primary_logo_chroma_enabled = models.BooleanField(
         default=False,
-        help_text="Remove a cor de fundo do logo (chroma key), tornando-a transparente.",
+        help_text="Remove a cor de fundo do logo principal (chroma key), tornando-a transparente.",
     )
-    logo_chroma_color = models.CharField(
+    primary_logo_chroma_color = models.CharField(
         max_length=7,
         default="#000000",
-        help_text="Cor de fundo a remover, em hexadecimal (ex.: #000000).",
+        help_text="Cor de fundo a remover no logo principal, em hexadecimal (ex.: #000000).",
     )
-    logo_chroma_tolerance = models.PositiveSmallIntegerField(
+    primary_logo_chroma_tolerance = models.PositiveSmallIntegerField(
         default=12,
-        help_text="Tolerância da remoção de cor, de 0 a 100 (quanto maior, mais tons somem).",
+        help_text="Tolerância da remoção de cor no logo principal, de 0 a 100.",
     )
-
-    logo_gradient_enabled = models.BooleanField(
+    primary_logo_gradient_enabled = models.BooleanField(
         default=False,
-        help_text="Aplica um gradiente de transparência sobre o logo.",
+        help_text="Aplica um gradiente de transparência sobre o logo principal.",
     )
-    logo_gradient_type = models.CharField(
+    primary_logo_gradient_type = models.CharField(
         max_length=10,
         choices=GradientType.choices,
         default=GradientType.LINEAR,
     )
-    logo_gradient_direction = models.CharField(
+    primary_logo_gradient_direction = models.CharField(
         max_length=20,
         choices=GradientDirection.choices,
         default=GradientDirection.TO_BOTTOM,
     )
-    logo_gradient_start = models.PositiveSmallIntegerField(
+    primary_logo_gradient_start = models.PositiveSmallIntegerField(
         default=100,
-        help_text="Opacidade no início do gradiente (0 a 100).",
+        help_text="Opacidade no início do gradiente do logo principal (0 a 100).",
     )
-    logo_gradient_end = models.PositiveSmallIntegerField(
+    primary_logo_gradient_end = models.PositiveSmallIntegerField(
         default=0,
-        help_text="Opacidade no fim do gradiente (0 a 100).",
+        help_text="Opacidade no fim do gradiente do logo principal (0 a 100).",
+    )
+    primary_logo_clip_enabled = models.BooleanField(
+        default=False,
+        help_text="Recorta o logo principal na forma escolhida (radial ou quadrangular).",
+    )
+    primary_logo_clip_type = models.CharField(
+        max_length=10,
+        choices=ClipType.choices,
+        default=ClipType.RADIAL,
+    )
+
+    # Logo secundário --------------------------------------------------- #
+    secondary_logo_chroma_enabled = models.BooleanField(
+        default=False,
+        help_text="Remove a cor de fundo do logo secundário (chroma key), tornando-a transparente.",
+    )
+    secondary_logo_chroma_color = models.CharField(
+        max_length=7,
+        default="#000000",
+        help_text="Cor de fundo a remover no logo secundário, em hexadecimal (ex.: #000000).",
+    )
+    secondary_logo_chroma_tolerance = models.PositiveSmallIntegerField(
+        default=12,
+        help_text="Tolerância da remoção de cor no logo secundário, de 0 a 100.",
+    )
+    secondary_logo_gradient_enabled = models.BooleanField(
+        default=False,
+        help_text="Aplica um gradiente de transparência sobre o logo secundário.",
+    )
+    secondary_logo_gradient_type = models.CharField(
+        max_length=10,
+        choices=GradientType.choices,
+        default=GradientType.LINEAR,
+    )
+    secondary_logo_gradient_direction = models.CharField(
+        max_length=20,
+        choices=GradientDirection.choices,
+        default=GradientDirection.TO_BOTTOM,
+    )
+    secondary_logo_gradient_start = models.PositiveSmallIntegerField(
+        default=100,
+        help_text="Opacidade no início do gradiente do logo secundário (0 a 100).",
+    )
+    secondary_logo_gradient_end = models.PositiveSmallIntegerField(
+        default=0,
+        help_text="Opacidade no fim do gradiente do logo secundário (0 a 100).",
+    )
+    secondary_logo_clip_enabled = models.BooleanField(
+        default=False,
+        help_text="Recorta o logo secundário na forma escolhida (radial ou quadrangular).",
+    )
+    secondary_logo_clip_type = models.CharField(
+        max_length=10,
+        choices=ClipType.choices,
+        default=ClipType.RADIAL,
     )
 
     meta_description = models.CharField(max_length=300, blank=True)
@@ -90,15 +153,4 @@ class SiteSettings(SingletonModel, TimeStampedModel):
         blank=True,
         help_text="Somente números com DDI, ex.: 5516999999999.",
     )
-    contact_hours = models.CharField(
-        max_length=120,
-        blank=True,
-        help_text='Ex.: "Seg a sex, 9h às 18h".',
-    )
-
-    class Meta:
-        verbose_name = "site settings"
-        verbose_name_plural = "site settings"
-
-    def __str__(self):
-        return "Configurações do site"
+    contact_hours = models.CharField(max_length=120, blank=True)

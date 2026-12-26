@@ -17,7 +17,7 @@ import {
 /* Fields of backend/siteconfig/models.py -> SiteSettings (SingletonModel) */
 const CAMPOS = [
   'site_name', 'tagline',
-  'header_title', 'header_subtitle', 'header_text', 'header_cta_label', 'header_cta_url',
+  'header_title', 'header_subtitle', 'header_text',
   'footer_text', 'footer_copyright',
   'contact_email', 'contact_phone', 'contact_whatsapp', 'contact_hours',
   'primary_logo', 'secondary_logo', 'favicon',
@@ -48,7 +48,6 @@ function Bloco({ icon: Icon, titulo, descricao, children }) {
   return (
     <div className="rounded-xl border border-neutral-800 bg-neutral-950/70 p-5">
       <div className="mb-4 flex items-start gap-3">
-        {/* wrapper */}
         <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-[#D4AF37]/30 bg-[#D4AF37]/5 text-[#D4AF37]">
           <Icon className="h-4 w-4" strokeWidth={1.75} />
         </span>
@@ -65,7 +64,6 @@ function Bloco({ icon: Icon, titulo, descricao, children }) {
 function Contador({ atual, max }) {
   const perto = atual > max * 0.9;
   return (
-    /* wrapper */
     <span className={`ml-1 text-[10px] ${perto ? 'text-yellow-500' : 'text-neutral-600'}`}>
       {atual}/{max}
     </span>
@@ -424,35 +422,6 @@ export default function SettingsSection() {
                   onChange={(e) => set('header_text', e.target.value)}
                 />
               </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className={labelCls}>
-                    Rótulo do botão (CTA)
-                    <Contador atual={form.header_cta_label.length} max={60} />
-                  </label>
-                  <input
-                    className={inputCls}
-                    maxLength={60}
-                    value={form.header_cta_label}
-                    onChange={(e) => set('header_cta_label', e.target.value)}
-                    placeholder="Ver produtos"
-                  />
-                </div>
-                <div>
-                  <label className={labelCls}>
-                    URL do botão (CTA)
-                    <Contador atual={form.header_cta_url.length} max={300} />
-                  </label>
-                  <input
-                    className={inputCls}
-                    maxLength={300}
-                    value={form.header_cta_url}
-                    onChange={(e) => set('header_cta_url', e.target.value)}
-                    placeholder="/produtos"
-                  />
-                </div>
-              </div>
             </Bloco>
 
             {/* FOOTER */}
@@ -806,7 +775,6 @@ export default function SettingsSection() {
                     className="h-8 w-8 rounded object-contain"
                   />
                 ) : (
-                  /* wrapper */
                   <span className="grid h-8 w-8 place-items-center rounded bg-[#D4AF37] text-sm font-black text-black">
                     G
                   </span>
@@ -832,12 +800,6 @@ export default function SettingsSection() {
                   <p className="mt-2 text-[11px] leading-relaxed text-neutral-500">
                     {form.header_text}
                   </p>
-                )}
-                {form.header_cta_label && (
-                  /* wrapper */
-                  <span className="mt-3 inline-block rounded-full bg-[#D4AF37] px-3 py-1 text-[10px] font-bold text-black">
-                    {form.header_cta_label}
-                  </span>
                 )}
               </div>
 

@@ -6,6 +6,38 @@ from rest_framework import serializers
 from siteconfig.constants import HOMEPAGE_CATEGORIES
 from siteconfig.models import SiteSettings
 
+LOGO_PREFIXES = ("primary_logo", "secondary_logo")
+
+LOGO_EFFECT_FIELDS = (
+    "chroma_enabled",
+    "chroma_color",
+    "chroma_tolerance",
+    "gradient_enabled",
+    "gradient_type",
+    "gradient_direction",
+    "gradient_start",
+    "gradient_end",
+    "clip_enabled",
+    "clip_type",
+)
+
+
+def logo_effect_fields():
+    """Nomes dos campos de transparência dos dois logos, já com o prefixo."""
+    return tuple(
+        f"{prefix}_{name}" for prefix in LOGO_PREFIXES for name in LOGO_EFFECT_FIELDS
+    )
+
+
+def logo_effect_extra_kwargs():
+    kwargs = {}
+    for field in logo_effect_fields():
+        if field.endswith(("_color", "_type", "_direction")):
+            kwargs[field] = {"required": False, "allow_blank": True}
+        else:
+            kwargs[field] = {"required": False}
+    return kwargs
+
 
 class HomeCategorySerializer(serializers.Serializer):
     slug = serializers.CharField()
@@ -35,14 +67,7 @@ class SiteSettingsSerializer(serializers.ModelSerializer):
             "primary_logo",
             "secondary_logo",
             "favicon",
-            "logo_chroma_enabled",
-            "logo_chroma_color",
-            "logo_chroma_tolerance",
-            "logo_gradient_enabled",
-            "logo_gradient_type",
-            "logo_gradient_direction",
-            "logo_gradient_start",
-            "logo_gradient_end",
+            *logo_effect_fields(),
             "meta_description",
             "contact_email",
             "contact_phone",
@@ -85,14 +110,7 @@ class SiteSettingsWriteSerializer(serializers.ModelSerializer):
             "primary_logo",
             "secondary_logo",
             "favicon",
-            "logo_chroma_enabled",
-            "logo_chroma_color",
-            "logo_chroma_tolerance",
-            "logo_gradient_enabled",
-            "logo_gradient_type",
-            "logo_gradient_direction",
-            "logo_gradient_start",
-            "logo_gradient_end",
+            *logo_effect_fields(),
             "meta_description",
             "contact_email",
             "contact_phone",
@@ -112,14 +130,7 @@ class SiteSettingsWriteSerializer(serializers.ModelSerializer):
             "primary_logo": {"required": False, "allow_null": True},
             "secondary_logo": {"required": False, "allow_null": True},
             "favicon": {"required": False, "allow_null": True},
-            "logo_chroma_enabled": {"required": False},
-            "logo_chroma_color": {"required": False, "allow_blank": True},
-            "logo_chroma_tolerance": {"required": False},
-            "logo_gradient_enabled": {"required": False},
-            "logo_gradient_type": {"required": False},
-            "logo_gradient_direction": {"required": False},
-            "logo_gradient_start": {"required": False},
-            "logo_gradient_end": {"required": False},
+            **logo_effect_extra_kwargs(),
             "meta_description": {"required": False, "allow_blank": True},
             "contact_email": {"required": False, "allow_blank": True},
             "contact_phone": {"required": False, "allow_blank": True},
@@ -137,10 +148,10 @@ class SiteSettingsWriteSerializer(serializers.ModelSerializer):
         return super().to_internal_value(data)
 
     # ------------------------------------------------------------------ #
-    # Logo transparency
+    # Logo transparency — validadores dos dois logos
     # ------------------------------------------------------------------ #
 
-    def validate_logo_chroma_color(self, value):
+    def _normalizar_cor(self, value):
         """Accepts #RGB or #RRGGBB and normalises to #RRGGBB."""
         raw = (value or "").strip()
         if not raw:
@@ -162,13 +173,28 @@ class SiteSettingsWriteSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(f"{label} deve ficar entre 0 e 100.")
         return number
 
-    def validate_logo_chroma_tolerance(self, value):
+    def validate_primary_logo_chroma_color(self, value):
+        return self._normalizar_cor(value)
+
+    def validate_secondary_logo_chroma_color(self, value):
+        return self._normalizar_cor(value)
+
+    def validate_primary_logo_chroma_tolerance(self, value):
         return self._clamp_percent(value, "A tolerância")
 
-    def validate_logo_gradient_start(self, value):
+    def validate_secondary_logo_chroma_tolerance(self, value):
+        return self._clamp_percent(value, "A tolerância")
+
+    def validate_primary_logo_gradient_start(self, value):
         return self._clamp_percent(value, "A opacidade inicial")
 
-    def validate_logo_gradient_end(self, value):
+    def validate_secondary_logo_gradient_start(self, value):
+        return self._clamp_percent(value, "A opacidade inicial")
+
+    def validate_primary_logo_gradient_end(self, value):
+        return self._clamp_percent(value, "A opacidade final")
+
+    def validate_secondary_logo_gradient_end(self, value):
         return self._clamp_percent(value, "A opacidade final")
 
     # ------------------------------------------------------------------ #

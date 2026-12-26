@@ -151,7 +151,7 @@ export default function HomePage() {
   const tagline = (s.tagline || '').trim();
   const logoPrincipal = mediaUrl(s.primary_logo || '');
   /* Transparency configured in the settings panel (chroma key / gradient). */
-  const logoEffect = useMemo(() => logoEffectFromSettings(s), [s]);
+  const logoEffect = useMemo(() => logoEffectFromSettings(s, 'primary'), [s]);
 
   /* Optional header (Settings -> Header). Only shown when filled in. */
   const heroTitulo = (s.header_title || '').trim();

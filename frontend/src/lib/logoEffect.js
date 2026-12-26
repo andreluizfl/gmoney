@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from 'react';
+
 /*
  * Logo transparency effects, applied in the browser with a canvas:
  *
@@ -5,9 +7,14 @@
  *    tolerance), turning it into transparency — for logos without an alpha
  *    channel;
  *  - transparency gradient: multiplies the alpha by a linear (8 directions) or
- *    radial gradient.
+ *    radial gradient;
+ *  - clip: recorta o logo em círculo (radial) ou no maior quadrado central
+ *    (quadrangular).
  *
- * When neither effect is enabled the original image is returned untouched, so
+ * Cada logo tem a sua própria configuração: os campos chegam prefixados com o
+ * nome do campo de imagem (primary_logo_*, secondary_logo_*).
+ *
+ * When no effect is enabled the original image is returned untouched, so
  * PNGs with an alpha channel keep their own transparency.
  */
 
@@ -20,6 +27,11 @@ export const LOGO_GRADIENT_DIRECTIONS = [
   { value: 'to bottom right', label: 'Para baixo e à direita' },
   { value: 'to bottom left', label: 'Para baixo e à esquerda' },
   { value: 'to top left', label: 'Para cima e à esquerda' },
+];
+
+export const LOGO_CLIP_TYPES = [
+  { value: 'radial', label: 'Radial (círculo)' },
+  { value: 'square', label: 'Quadrangular (quadrado)' },
 ];
 
 const DIRECTION_VECTORS = {
@@ -37,25 +49,41 @@ const DIRECTION_VECTORS = {
 const MAX_SIDE = 1600;
 /* RGB cube diagonal: the largest possible distance between two colours. */
 const MAX_DISTANCE = 441.6729559300637;
+/* Largura da borda suave do recorte radial (fração do raio). */
+const CLIP_FEATHER = 0.02;
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
-/* Reads the effect fields out of the site settings object. */
-export function logoEffectFromSettings(settings) {
+const numberOr = (value, fallback) => {
+  if (value === '' || value === null || value === undefined) return fallback;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
+};
+
+/* Reads the effect fields of ONE logo out of the settings object.
+   `kind` is 'primary' or 'secondary' — each logo has its own fields. */
+export function logoEffectFromSettings(settings, kind = 'primary') {
+  const prefix = `${kind}_logo_`;
+  const read = (name) => settings?.[`${prefix}${name}`];
+
   return {
-    chroma_enabled: Boolean(settings?.logo_chroma_enabled),
-    chroma_color: settings?.logo_chroma_color || '#000000',
-    chroma_tolerance: Number(settings?.logo_chroma_tolerance ?? 12),
-    gradient_enabled: Boolean(settings?.logo_gradient_enabled),
-    gradient_type: settings?.logo_gradient_type || 'linear',
-    gradient_direction: settings?.logo_gradient_direction || 'to bottom',
-    gradient_start: Number(settings?.logo_gradient_start ?? 100),
-    gradient_end: Number(settings?.logo_gradient_end ?? 0),
+    chroma_enabled: Boolean(read('chroma_enabled')),
+    chroma_color: read('chroma_color') || '#000000',
+    chroma_tolerance: numberOr(read('chroma_tolerance'), 12),
+    gradient_enabled: Boolean(read('gradient_enabled')),
+    gradient_type: read('gradient_type') || 'linear',
+    gradient_direction: read('gradient_direction') || 'to bottom',
+    gradient_start: numberOr(read('gradient_start'), 100),
+    gradient_end: numberOr(read('gradient_end'), 0),
+    clip_enabled: Boolean(read('clip_enabled')),
+    clip_type: read('clip_type') === 'square' ? 'square' : 'radial',
   };
 }
 
 export function hasLogoEffect(effect) {
-  return Boolean(effect?.chroma_enabled || effect?.gradient_enabled);
+  return Boolean(
+    effect?.chroma_enabled || effect?.gradient_enabled || effect?.clip_enabled
+  );
 }
 
 function effectKeyOf(effect) {
@@ -68,6 +96,8 @@ function effectKeyOf(effect) {
     effect?.gradient_direction || '',
     Number(effect?.gradient_start ?? 0),
     Number(effect?.gradient_end ?? 0),
+    effect?.clip_enabled ? 1 : 0,
+    effect?.clip_type || '',
   ].join('|');
 }
 
@@ -148,12 +178,21 @@ export async function processLogoSrc(src, effect) {
   const startAlpha = clamp(Number(effect.gradient_start ?? 100), 0, 100) / 100;
   const endAlpha = clamp(Number(effect.gradient_end ?? 0), 0, 100) / 100;
 
+  const useClip = Boolean(effect.clip_enabled);
+  const clipRadial = effect.clip_type !== 'square';
+  /* Quadrangular: o maior quadrado centralizado que cabe na imagem. */
+  const clipSide = Math.min(width, height);
+  const clipLeft = Math.floor((width - clipSide) / 2);
+  const clipTop = Math.floor((height - clipSide) / 2);
+
   for (let y = 0; y < height; y += 1) {
     const v = height > 1 ? y / (height - 1) : 0.5;
     for (let x = 0; x < width; x += 1) {
       const index = (y * width + x) * 4;
       let alpha = pixels[index + 3] / 255;
       if (alpha === 0) continue;
+
+      const u = width > 1 ? x / (width - 1) : 0.5;
 
       if (chroma) {
         const dr = pixels[index] - chroma.r;
@@ -168,7 +207,6 @@ export async function processLogoSrc(src, effect) {
       }
 
       if (alpha > 0 && useGradient) {
-        const u = width > 1 ? x / (width - 1) : 0.5;
         let position;
         if (radial) {
           const dx = 2 * u - 1;
@@ -180,6 +218,23 @@ export async function processLogoSrc(src, effect) {
           position = clamp(position, 0, 1);
         }
         alpha *= clamp(startAlpha + (endAlpha - startAlpha) * position, 0, 1);
+      }
+
+      if (alpha > 0 && useClip) {
+        if (clipRadial) {
+          /* Elipse inscrita na imagem, com borda suave. */
+          const dx = 2 * u - 1;
+          const dy = 2 * v - 1;
+          const radius = Math.sqrt(dx * dx + dy * dy);
+          alpha *= clamp((1 - radius) / CLIP_FEATHER, 0, 1);
+        } else if (
+          x < clipLeft ||
+          x >= clipLeft + clipSide ||
+          y < clipTop ||
+          y >= clipTop + clipSide
+        ) {
+          alpha = 0;
+        }
       }
 
       pixels[index + 3] = Math.round(clamp(alpha, 0, 1) * 255);
@@ -211,9 +266,17 @@ export function useLogoEffect(src, effect) {
   const effectKey = effectKeyOf(effect);
   const [processed, setProcessed] = useState('');
   const lastUrlRef = useRef('');
+  const lastSrcRef = useRef('');
 
   useEffect(() => {
     let alive = true;
+
+    /* Trocou de arquivo: o resultado do logo anterior não pode continuar na
+       tela enquanto o novo é processado. */
+    if (lastSrcRef.current !== src) {
+      lastSrcRef.current = src;
+      setProcessed('');
+    }
 
     if (!src || !hasLogoEffect(effect)) {
       setProcessed('');
@@ -222,20 +285,25 @@ export function useLogoEffect(src, effect) {
       };
     }
 
-    processLogoSrc(src, effect).then((url) => {
-      if (!alive) {
-        if (url) URL.revokeObjectURL(url);
-        return;
-      }
-      if (!url) {
-        setProcessed('');
-        return;
-      }
-      const previous = lastUrlRef.current;
-      lastUrlRef.current = url;
-      setProcessed(url);
-      if (previous) URL.revokeObjectURL(previous);
-    });
+    processLogoSrc(src, effect)
+      .then((url) => {
+        if (!alive) {
+          if (url) URL.revokeObjectURL(url);
+          return;
+        }
+        if (!url) {
+          setProcessed('');
+          return;
+        }
+        const previous = lastUrlRef.current;
+        lastUrlRef.current = url;
+        setProcessed(url);
+        if (previous) URL.revokeObjectURL(previous);
+      })
+      .catch(() => {
+        /* Falha no processamento: cai para a imagem original. */
+        if (alive) setProcessed('');
+      });
 
     return () => {
       alive = false;

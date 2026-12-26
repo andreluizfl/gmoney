@@ -21,15 +21,30 @@ export const DEFAULT_SITE_SETTINGS = {
   primary_logo: null,
   secondary_logo: null,
   favicon: null,
-  /* Logo transparency: chroma key + transparency gradient. */
-  logo_chroma_enabled: false,
-  logo_chroma_color: '#000000',
-  logo_chroma_tolerance: 12,
-  logo_gradient_enabled: false,
-  logo_gradient_type: 'linear',
-  logo_gradient_direction: 'to bottom',
-  logo_gradient_start: 100,
-  logo_gradient_end: 0,
+
+  /* Transparência do logo principal (configuração individual). */
+  primary_logo_chroma_enabled: false,
+  primary_logo_chroma_color: '#000000',
+  primary_logo_chroma_tolerance: 12,
+  primary_logo_gradient_enabled: false,
+  primary_logo_gradient_type: 'linear',
+  primary_logo_gradient_direction: 'to bottom',
+  primary_logo_gradient_start: 100,
+  primary_logo_gradient_end: 0,
+  primary_logo_clip_enabled: false,
+  primary_logo_clip_type: 'radial',
+
+  /* Transparência do logo secundário (configuração individual). */
+  secondary_logo_chroma_enabled: false,
+  secondary_logo_chroma_color: '#000000',
+  secondary_logo_chroma_tolerance: 12,
+  secondary_logo_gradient_enabled: false,
+  secondary_logo_gradient_type: 'linear',
+  secondary_logo_gradient_direction: 'to bottom',
+  secondary_logo_gradient_start: 100,
+  secondary_logo_gradient_end: 0,
+  secondary_logo_clip_enabled: false,
+  secondary_logo_clip_type: 'radial',
 };
 
 const SiteSettingsContext = createContext(DEFAULT_SITE_SETTINGS);

@@ -25,6 +25,20 @@ def normalize_host(url: str) -> str:
     return host
 
 
+def normalize_url(url: str) -> str:
+    """Completa o protocolo padrão quando o usuário digita só o domínio.
+
+    "www.amazon.com.br" e "amazon.com.br" viram "https://www.amazon.com.br".
+    Quem já traz um protocolo (http://, https://, etc.) passa intacto.
+    """
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    if "://" in raw:
+        return raw
+    return f"https://{raw.lstrip('/')}"
+
+
 class Store(TimeStampedModel):
     name = models.CharField(max_length=80)
     slug = models.SlugField(max_length=100, unique=True, blank=True)
@@ -59,6 +73,9 @@ class Store(TimeStampedModel):
         return self.name
 
     def save(self, *args, **kwargs):
+        # O protocolo é prefixo padrão: quem digita só o domínio não precisa
+        # informá-lo, e o banco guarda sempre a URL completa.
+        self.website_url = normalize_url(self.website_url)
         if not self.slug:
             self.slug = unique_slug(Store, self.name, fallback="loja", max_length=140)
         super().save(*args, **kwargs)

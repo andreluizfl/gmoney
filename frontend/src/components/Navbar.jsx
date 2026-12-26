@@ -135,7 +135,7 @@ export default function Navbar() {
   const tagline = (s.tagline || '').trim();
   const logoNavbar = mediaUrl(s.secondary_logo || '');
   /* Transparency configured in the settings panel (chroma key / gradient). */
-  const logoEffect = logoEffectFromSettings(s);
+  const logoEffect = logoEffectFromSettings(s, 'secondary');
 
   const linkCls = ({ isActive }) =>
     `rounded-lg px-3 py-2 text-sm transition-colors ${
@@ -154,7 +154,7 @@ export default function Navbar() {
     <>
       <header className="sticky top-0 z-50 border-b border-neutral-800 bg-neutral-950/95 backdrop-blur">
         <div className="mx-auto flex max-w-[72rem] items-center justify-between gap-4 px-5 py-3">
-          <Link to="/" className="flex shrink-0 items-center gap-2" title={nome}>
+                    <Link to="/" className="flex shrink-0 items-center gap-2" title={nome}>
             {logoNavbar ? (
               <BrandLogo
                 src={logoNavbar}
@@ -163,21 +163,23 @@ export default function Navbar() {
                 className="h-10 w-auto max-w-[180px] object-contain"
               />
             ) : (
-              <>
-                <span className="grid h-9 w-9 place-items-center rounded-lg bg-[#D4AF37] text-lg font-black text-black">
-                  {(nome || 'G').slice(0, 1).toUpperCase()}
+              <span className="grid h-9 w-9 place-items-center rounded-lg bg-[#D4AF37] text-lg font-black text-black">
+                {(nome || 'G').slice(0, 1).toUpperCase()}
+              </span>
+            )}
+
+            {/* Nome do site (Configurações → Identidade): aparece sempre, com ou sem logo. */}
+            {nome && (
+              <span className={logoNavbar ? 'hidden leading-tight sm:block' : 'leading-tight'}>
+                <span className="block text-sm font-black uppercase tracking-[0.2em] text-[#D4AF37]">
+                  {nome}
                 </span>
-                <span className="leading-tight">
-                  <span className="block text-sm font-black uppercase tracking-[0.2em] text-[#D4AF37]">
-                    {nome}
+                {tagline && (
+                  <span className="block text-[10px] uppercase tracking-[0.3em] text-neutral-500">
+                    {tagline}
                   </span>
-                  {tagline && (
-                    <span className="block text-[10px] uppercase tracking-[0.3em] text-neutral-500">
-                      {tagline}
-                    </span>
-                  )}
-                </span>
-              </>
+                )}
+              </span>
             )}
           </Link>
 

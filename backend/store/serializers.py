@@ -4,7 +4,7 @@ from django.db import transaction
 from rest_framework import serializers
 
 from markets.models import Market
-from store.models import Store, StoreDomain, normalize_host
+from store.models import Store, StoreDomain, normalize_host, normalize_url
 
 
 class StoreDomainSerializer(serializers.ModelSerializer):
@@ -44,6 +44,26 @@ class StoreSerializer(serializers.ModelSerializer):
             "is_active": {"required": False},
             "position": {"required": False},
         }
+
+    def to_internal_value(self, data):
+        """Aceita o site digitado sem protocolo.
+
+        O URLField do DRF valida o formato dentro do próprio campo, antes de
+        qualquer ``validate_<campo>`` — por isso o prefixo padrão precisa ser
+        aplicado aqui. É o que evita o "Insira um URL válido." quando o editor
+        digita só "www.amazon.com.br" ou "amazon.com.br".
+        """
+        if hasattr(data, "get"):
+            raw = data.get("website_url")
+            if isinstance(raw, str):
+                normalizado = normalize_url(raw)
+                if normalizado != raw:
+                    if hasattr(data, "copy"):
+                        data = data.copy()
+                    else:
+                        data = dict(data)
+                    data["website_url"] = normalizado
+        return super().to_internal_value(data)
 
     def validate_url_pattern(self, value):
         if not value:
