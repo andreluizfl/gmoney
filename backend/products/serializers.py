@@ -6,7 +6,7 @@ from rest_framework.validators import UniqueValidator
 from core.utils import unique_slug
 from localization.mixins import TranslatableSerializerMixin
 from markets.models import Market
-from markets.services import filter_links_for_market, format_money
+from markets.services import filter_links_for_market, format_money, product_market_codes
 from products.models import (
     AffiliateLink,
     Category,
@@ -20,6 +20,7 @@ from products.models import (
 )
 from store.models import Store
 from store.services import resolve_store, store_accepts_url, store_has_url_rules
+
 
 # Image uploaded from the panel: size limit and accepted types.
 MAX_PRODUCT_IMAGE_MB = 5
@@ -212,6 +213,7 @@ class ProductSerializer(serializers.ModelSerializer):
     preco = serializers.SerializerMethodField()
     preco_valor = serializers.SerializerMethodField()
     mercados = serializers.SerializerMethodField()
+    mercados_mask = serializers.IntegerField(read_only=True)
     images = serializers.SerializerMethodField()
     image_items = serializers.SerializerMethodField()
     videos = serializers.SerializerMethodField()
@@ -237,6 +239,7 @@ class ProductSerializer(serializers.ModelSerializer):
             "price_checked_at",
             "is_active",
             "mercados",
+            "mercados_mask",
             "images",
             "image_items",
             "videos",
@@ -244,6 +247,20 @@ class ProductSerializer(serializers.ModelSerializer):
             "specs",
             "links",
         )
+
+    def get_mercados(self, obj):
+        """Mercados ligados na FLAG do produto (derivados dos links de afiliado).
+
+        A FLAG é a fonte de verdade; o nome vem da tabela Market quando o
+        mercado existe, com o próprio código como reserva.
+        """
+        codes = product_market_codes(obj)
+        if not codes:
+            return []
+        nomes = dict(
+            Market.objects.filter(code__in=codes).values_list("code", "name")
+        )
+        return [{"code": code, "nome": nomes.get(code, code)} for code in codes]
 
     def get_categoria(self, obj):
         return obj.category.name if obj.category_id else ""
@@ -864,11 +881,6 @@ class ProductWriteSerializer(serializers.ModelSerializer):
         slug_field="slug",
         queryset=Category.objects.all(),
     )
-    markets = serializers.ListField(
-        child=serializers.CharField(max_length=2),
-        required=False,
-        allow_empty=True,
-    )
     specifications = SpecificationWriteSerializer(many=True, required=False)
     affiliate_links = AffiliateLinkWriteSerializer(many=True, required=False)
 
@@ -884,7 +896,6 @@ class ProductWriteSerializer(serializers.ModelSerializer):
             "category",
             "reference_price",
             "price_checked_at",
-            "markets",
             "is_active",
             "specifications",
             "affiliate_links",
@@ -899,28 +910,8 @@ class ProductWriteSerializer(serializers.ModelSerializer):
             "is_active": {"required": False},
         }
 
-    def validate_markets(self, value):
-        codes = []
-        for raw in value or []:
-            code = (raw or "").strip().upper()[:2]
-            if code and code not in codes:
-                codes.append(code)
-
-        if not codes:
-            return []
-
-        valid = set(Market.objects.filter(code__in=codes).values_list("code", flat=True))
-        invalid = [code for code in codes if code not in valid]
-        if invalid:
-            raise serializers.ValidationError(
-                "Mercado(s) inexistente(s): " + ", ".join(invalid) + "."
-            )
-
-        return codes
-
     def validate(self, attrs):
         category = attrs.get("category")
-
         if category is None:
             return attrs
 
@@ -939,7 +930,6 @@ class ProductWriteSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         specs = validated_data.pop("specifications", [])
         links = validated_data.pop("affiliate_links", [])
-        markets = validated_data.pop("markets", [])
 
         if not validated_data.get("slug"):
             validated_data["slug"] = unique_slug(
@@ -948,8 +938,6 @@ class ProductWriteSerializer(serializers.ModelSerializer):
 
         with transaction.atomic():
             product = Product.objects.create(**validated_data)
-            if markets:
-                product.markets.set(markets)
             self._sync_specs(product, specs)
             self._sync_links(product, links)
 
@@ -958,8 +946,6 @@ class ProductWriteSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         specs = validated_data.pop("specifications", None)
         links = validated_data.pop("affiliate_links", None)
-        markets = validated_data.pop("markets", None)
-
         if "slug" in validated_data and not validated_data["slug"]:
             validated_data.pop("slug")
 
@@ -967,8 +953,6 @@ class ProductWriteSerializer(serializers.ModelSerializer):
             for field, value in validated_data.items():
                 setattr(instance, field, value)
             instance.save()
-            if markets is not None:
-                instance.markets.set(markets)
             if specs is not None:
                 self._sync_specs(instance, specs)
             if links is not None:

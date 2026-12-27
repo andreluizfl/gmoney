@@ -171,7 +171,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
     keywords: initial?.keywords || '',
     reference_price: initial?.preco_valor || '',
     is_active: initial?.is_active !== false,
-    markets: (initial?.mercados || []).map((m) => (typeof m === 'string' ? m : m.code)),
     /* Characteristics in Key/Value form. `chave` accepts free text; `attribute`
        is the catalog id when the key came from a suggestion. The value may be
        empty: the characteristic is registered even without a value. */
@@ -294,15 +293,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
     setForm((current) => ({
       ...current,
       affiliate_links: current.affiliate_links.filter((_, idx) => idx !== index),
-    }));
-
-  /* ad locality */
-  const toggleMarket = (code) =>
-    setForm((current) => ({
-      ...current,
-      markets: current.markets.includes(code)
-        ? current.markets.filter((item) => item !== code)
-        : [...current.markets, code],
     }));
 
   // The read serializer returns the category NAME, not the slug.
@@ -749,7 +739,7 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
 
   const specCount = form.specifications.length;
 
-  return (
+    return (
     <form onSubmit={submit} className="space-y-5">
       <ErrorBox error={error} />
 
@@ -858,41 +848,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
               onChange={(event) => set('editorial_notes', event.target.value)}
             />
           </div>
-        </div>
-      </FormSection>
-
-      {/* 2. MARKETS */}
-      <FormSection
-        title="Mercados"
-        count={form.markets.length ? `${form.markets.length} selecionado(s)` : 'todos'}
-        hint="Países onde o anúncio é comercializado. Sem nenhum marcado, o anúncio aparece em todos os mercados."
-      >
-        <div className="flex flex-wrap gap-2">
-          {(markets || []).map((market) => {
-            const active = form.markets.includes(market.code);
-            return (
-              <button
-                key={market.code}
-                type="button"
-                onClick={() => toggleMarket(market.code)}
-                aria-pressed={active}
-                className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
-                  active
-                    ? 'border-[#D4AF37] bg-[#D4AF37] text-black'
-                    : 'border-neutral-700 text-neutral-300 hover:border-[#D4AF37]/60 hover:text-[#D4AF37]'
-                }`}
-              >
-                <span className="mr-1">{flagOf(market.code)}</span>
-                {market.name}
-              </button>
-            );
-          })}
-          {(markets || []).length === 0 && (
-            <p className="text-xs text-neutral-500">
-              Nenhum mercado ativo cadastrado. Rode{' '}
-              <code className="text-[#D4AF37]">python manage.py seed_markets</code> no backend.
-            </p>
-          )}
         </div>
       </FormSection>
 
@@ -1025,7 +980,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
                       {isCover ? 'capa' : index + 1}
                     </span>
                   )}
-
                   {!item.saved && (
                     <span className="absolute right-1 top-1 rounded bg-black/70 px-1 text-[10px] text-[#D4AF37]">
                       nova
@@ -1182,13 +1136,14 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
                   <button
                     type="button"
                     onClick={() => saveKeyToCatalog(index)}
-                    disabled={!String(spec.chave || '').trim() || Boolean(spec.attribute) || !form.category}
+                    disabled={
+                      !String(spec.chave || '').trim() || Boolean(spec.attribute) || !form.category
+                    }
                     title="Salvar esta chave no catálogo da categoria"
                     className="shrink-0 rounded-lg border border-neutral-700 px-2 text-xs text-neutral-400 hover:border-[#D4AF37]/60 hover:text-[#D4AF37] disabled:opacity-30"
                   >
                     + catálogo
                   </button>
-
                   <button type="button" onClick={() => removeSpec(index)} className={btnDanger}>
                     ✕
                   </button>
@@ -1206,6 +1161,7 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
               </div>
             );
           })}
+
           {specCount === 0 && (
             <p className="text-xs text-neutral-500">
               Nenhuma característica. Use "+ Adicionar característica" ou aplique um combo.
@@ -1248,6 +1204,7 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
                       </option>
                     ))}
                   </select>
+
                   <select
                     className={inputCls}
                     value={link.country}
@@ -1257,26 +1214,30 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
                     <option value="">Todos os países</option>
                     {(markets || []).map((market) => (
                       <option key={market.code} value={market.code}>
-                        {market.name}
+                        {flagOf(market.code)} {market.name}
                       </option>
                     ))}
                   </select>
+
                   <input
                     className={inputCls}
                     value={link.url}
                     onChange={(event) => setLink(index, 'url', event.target.value)}
                     placeholder="https://..."
                   />
+
                   <input
                     className={inputCls}
                     value={link.price_text}
                     onChange={(event) => setLink(index, 'price_text', event.target.value)}
                     placeholder="R$ 3.499"
                   />
+
                   <button type="button" onClick={() => removeLink(index)} className={btnDanger}>
                     ✕
                   </button>
                 </div>
+
                 {withoutStore && (
                   <p className="text-[11px] text-yellow-400">
                     Loja não identificada pela URL: ao salvar, o backend tenta reconhecê-la pelo
@@ -1287,6 +1248,7 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
               </div>
             );
           })}
+
           {form.affiliate_links.length === 0 && (
             <p className="text-xs text-neutral-500">
               Nenhum link cadastrado. Use "+ Adicionar link".

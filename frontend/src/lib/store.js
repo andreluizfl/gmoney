@@ -383,11 +383,8 @@ export function productToPayload(form, attributes) {
     category: form.category,
     is_active: Boolean(form.is_active),
     reference_price: normalizeDecimal(form.reference_price),
-    // Ad locality: an empty list = shows up in every market.
-    markets: (form.markets || []).map((code) => String(code).toUpperCase()),
-    // Characteristics in Key/Value form.
-    // The VALUE IS OPTIONAL: the characteristic is saved even without a value
-    // (empty value_text / null value_number). Only the key is required.
+    // Mercado NÃO é mais campo do produto: a FLAG é derivada do país de cada
+    // link de afiliado, no backend.
     specifications: (form.specifications || [])
       .filter((s) => String(s.chave || '').trim() !== '')
       .map((s, index) => {

@@ -34,6 +34,8 @@ from products.models import (
     SpecificationTemplate,
     SpecificationTemplateItem,
 )
+from markets.services import products_in_market
+
 from products.serializers import (
     CategorySerializer,
     CategoryTreeSerializer,
@@ -80,18 +82,12 @@ def descendant_category_ids(slug):
 
 
 def market_products_q(market):
-    """Products visible in the given market (ISO code, e.g. BR).
+    """Produtos disponíveis no mercado (ISO, ex.: BR), lido da FLAG do produto.
 
-    Same rule used by the model and the panel (empty Product.markets = every
-    market):
-
-      * the listing declares its countries in Product.markets -> shows up in
-        the listed markets;
-      * a listing with no countries marked -> shows up in every market.
+    A FLAG `Product.markets_mask` consolida os links de afiliado, então o
+    filtro é um único AND bit a bit: custo O(N), sem join com affiliate_links.
     """
-    with_market = Product.objects.filter(markets__code=market).values("pk")
-    without_market = Product.objects.filter(markets__isnull=True).values("pk")
-    return Q(pk__in=with_market) | Q(pk__in=without_market)
+    return Q(pk__in=products_in_market(market).values("pk"))
 
 
 class SegmentViewSet(viewsets.ReadOnlyModelViewSet):
@@ -126,7 +122,7 @@ class CategoryViewSet(viewsets.ModelViewSet):
         else:
             products_count = Count(
                 "products",
-                filter=Q(products__markets__code=market) | Q(products__markets__isnull=True),
+                filter=Q(products__in=products_in_market(market)),
                 distinct=True,
             )
 
@@ -204,7 +200,6 @@ class ProductViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = Product.objects.select_related("category", "category__parent").prefetch_related(
-            "markets",
             "images",
             "videos",
             "specifications__attribute",

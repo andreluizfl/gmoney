@@ -7,6 +7,9 @@ from django.db import models
 from core.models import TimeStampedModel
 from core.utils import unique_slug
 
+from django.db.models.signals import m2m_changed, post_save
+from django.dispatch import receiver
+
 
 def normalize_host(url: str) -> str:
     """Extrai o host de uma URL ou domínio solto, sem www e em minúsculas."""
@@ -152,3 +155,24 @@ class StoreDomain(models.Model):
         if not self.domain:
             raise ValidationError({"domain": "Informe um domínio válido."})
         super().save(*args, **kwargs)
+        
+
+# --------------------------------------------------------------------------- #
+# A loja influencia a FLAG de mercados do produto: loja inativa deixa de
+# oferecer, e link sem país herda os mercados da loja.
+# --------------------------------------------------------------------------- #
+
+@receiver(post_save, sender=Store)
+def _store_saved_refresh_masks(sender, instance, **kwargs):
+    from products.models import recalculate_masks_for_store
+
+    recalculate_masks_for_store(instance)
+
+
+@receiver(m2m_changed, sender=Store.markets.through)
+def _store_markets_changed_refresh_masks(sender, instance, action, **kwargs):
+    if action not in {"post_add", "post_remove", "post_clear"}:
+        return
+    from products.models import recalculate_masks_for_store
+
+    recalculate_masks_for_store(instance)

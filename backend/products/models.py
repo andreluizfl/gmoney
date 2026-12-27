@@ -2,11 +2,20 @@ import uuid
 
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models.signals import post_delete
+from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
 from core.models import TimeStampedModel
 
+from markets.flags import (
+    ALL_MARKETS_MASK,
+    codes_from_mask,
+    market_bit,
+    mask_from_codes,
+    mask_has,
+)
+
+from markets.services import mask_for_links
 
 class Category(TimeStampedModel):
     """Root rows are segments; child rows are categories."""
@@ -96,13 +105,17 @@ class Product(TimeStampedModel):
     )
     price_checked_at = models.DateTimeField(null=True, blank=True)
 
-    # Ad locality: countries where the product is sold.
-    # Empty = every market (keeps backwards compatibility with existing rows).
-    markets = models.ManyToManyField(
-        "markets.Market",
-        related_name="products",
-        blank=True,
-        help_text="Países onde o anúncio é comercializado. Vazio = todos os mercados.",
+    # FLAG de mercados (não editável pelo usuário): um bit por país, no mesmo
+    # espírito de um enum de flags em C/C++. Derivada dos links de afiliado —
+    # ver recalculate_markets_mask(). Bit ligado = o anúncio é oferecido ali.
+    markets_mask = models.PositiveBigIntegerField(
+        default=0,
+        editable=False,
+        db_index=True,
+        help_text=(
+            "FLAG bit a bit dos mercados em que o anúncio é oferecido. "
+            "Derivada dos links de afiliado; não editável no painel."
+        ),
     )
 
     is_active = models.BooleanField(default=True)
@@ -123,7 +136,35 @@ class Product(TimeStampedModel):
         return self.name
 
     def market_codes(self):
-        return sorted(self.markets.values_list("code", flat=True))
+        """Códigos dos mercados ligados na FLAG."""
+        return codes_from_mask(self.markets_mask)
+
+    def has_market(self, code):
+        """AND: True quando o país está ligado na FLAG."""
+        return mask_has(self.markets_mask, code)
+
+    def recalculate_markets_mask(self, commit=True):
+        """Recalcula a FLAG a partir dos links de afiliado.
+
+        Custo O(M), executado só em escrita:
+          * link ativo de loja ativa com país  -> liga o bit do país;
+          * link ativo de loja ativa sem país  -> liga os bits dos mercados da
+            loja; loja sem mercados = oferta global -> liga todos os bits.
+        """
+        mask = 0
+        if self.pk:
+            links = (
+                self.affiliate_links.filter(is_active=True, store__is_active=True)
+                .select_related("country", "store")
+                .prefetch_related("store__markets")
+            )
+            mask = mask_for_links(links)
+
+        self.markets_mask = mask
+        if commit and self.pk:
+            # .update() evita sinal e não mexe em updated_at.
+            Product.objects.filter(pk=self.pk).update(markets_mask=mask)
+        return mask
 
 
 class ProductImage(models.Model):
@@ -488,3 +529,40 @@ class ProductView(models.Model):
 
     def __str__(self):
         return f"{self.product_id} @ {self.created_at:%d/%m/%Y %H:%M}"
+        
+        
+
+# --------------------------------------------------------------------------- #
+# FLAG de mercados: mantida em dia pelos links de afiliado
+# --------------------------------------------------------------------------- #
+
+def recalculate_product_mask(product_id):
+    """Recalcula a FLAG de um produto (O(M) — só em escrita)."""
+    if not product_id:
+        return
+    product = Product.objects.filter(pk=product_id).first()
+    if product is not None:
+        product.recalculate_markets_mask()
+
+
+def recalculate_masks_for_store(store):
+    """Recalcula a FLAG dos produtos que têm link na loja."""
+    ids = (
+        AffiliateLink.objects.filter(store=store)
+        .values_list("product_id", flat=True)
+        .distinct()
+    )
+    for product_id in ids:
+        recalculate_product_mask(product_id)
+
+
+@receiver(post_save, sender=AffiliateLink)
+def _affiliate_link_saved(sender, instance, **kwargs):
+    recalculate_product_mask(instance.product_id)
+
+
+@receiver(post_delete, sender=AffiliateLink)
+def _affiliate_link_deleted(sender, instance, **kwargs):
+    # O(M) apenas aqui: ao remover um link é preciso varrer os restantes para
+    # saber se o país continua tendo oferta.
+    recalculate_product_mask(instance.product_id)
