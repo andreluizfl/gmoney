@@ -1,3 +1,4 @@
+# backend/products/serializers.py
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from rest_framework import serializers
@@ -5,8 +6,14 @@ from rest_framework.validators import UniqueValidator
 
 from core.utils import unique_slug
 from localization.mixins import TranslatableSerializerMixin
+from markets.flags import MARKET_INFO
 from markets.models import Market
-from markets.services import filter_links_for_market, format_money, product_market_codes
+from markets.services import (
+    ensure_market,
+    filter_links_for_market,
+    format_money,
+    product_market_codes,
+)
 from products.models import (
     AffiliateLink,
     Category,
@@ -20,7 +27,6 @@ from products.models import (
 )
 from store.models import Store
 from store.services import resolve_store, store_accepts_url, store_has_url_rules
-
 
 # Image uploaded from the panel: size limit and accepted types.
 MAX_PRODUCT_IMAGE_MB = 5
@@ -248,20 +254,6 @@ class ProductSerializer(serializers.ModelSerializer):
             "links",
         )
 
-    def get_mercados(self, obj):
-        """Mercados ligados na FLAG do produto (derivados dos links de afiliado).
-
-        A FLAG é a fonte de verdade; o nome vem da tabela Market quando o
-        mercado existe, com o próprio código como reserva.
-        """
-        codes = product_market_codes(obj)
-        if not codes:
-            return []
-        nomes = dict(
-            Market.objects.filter(code__in=codes).values_list("code", "name")
-        )
-        return [{"code": code, "nome": nomes.get(code, code)} for code in codes]
-
     def get_categoria(self, obj):
         return obj.category.name if obj.category_id else ""
 
@@ -281,7 +273,24 @@ class ProductSerializer(serializers.ModelSerializer):
         return str(obj.reference_price) if obj.reference_price is not None else None
 
     def get_mercados(self, obj):
-        return [{"code": m.code, "nome": m.name} for m in obj.markets.all()]
+        """Mercados ligados na FLAG do produto (derivados dos links de afiliado).
+
+        A FLAG `Product.markets_mask` é a fonte de verdade; o nome vem do
+        registro de mercados (markets.flags) e, quando a linha existe no banco,
+        da própria tabela Market.
+        """
+        codes = product_market_codes(obj)
+        if not codes:
+            return []
+
+        nomes = dict(Market.objects.filter(code__in=codes).values_list("code", "name"))
+        return [
+            {
+                "code": code,
+                "nome": nomes.get(code) or MARKET_INFO.get(code, {}).get("name") or code,
+            }
+            for code in codes
+        ]
 
     def get_images(self, obj):
         """File names — consumed by productImage() in the panel/list."""
@@ -372,7 +381,6 @@ class ProductSerializer(serializers.ModelSerializer):
 
             if not value and spec.value_number is not None:
                 value = str(spec.value_number)
-
             numeric = bool(value) and value.replace(".", "").replace(",", "").isdigit()
             if unit and numeric:
                 value = f"{value} {unit}"
@@ -682,6 +690,7 @@ class SpecificationTemplateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = SpecificationTemplate
+        # Sem `position`: o combo é listado por ordem alfabética do nome.
         fields = (
             "id",
             "name",
@@ -725,7 +734,7 @@ class SpecificationTemplateWriteSerializer(serializers.ModelSerializer):
                 )
             if normalized in seen:
                 raise serializers.ValidationError(
-                    {index: f"Característica repetida no combo: {key}."}
+                    {index: f"Característica repetida: {key}."}
                 )
             seen.add(normalized)
         return value
@@ -766,17 +775,25 @@ class SpecificationTemplateWriteSerializer(serializers.ModelSerializer):
 
 
 class AffiliateLinkWriteSerializer(serializers.ModelSerializer):
+    """Oferta de um produto numa loja.
+
+    O país é o CÓDIGO do registro de mercados (markets.flags), não uma linha
+    obrigatória da tabela Market: o código é validado contra o registro e a
+    linha é criada sob demanda por `ensure_market`. Assim salvar o link
+    funciona mesmo com a tabela Market vazia (banco recém-migrado).
+    """
+
     store = serializers.SlugRelatedField(
         slug_field="slug",
         queryset=Store.objects.all(),
         required=False,
         allow_null=True,
     )
-    country = serializers.SlugRelatedField(
-        slug_field="code",
-        queryset=Market.objects.all(),
+    country = serializers.CharField(
         required=False,
+        allow_blank=True,
         allow_null=True,
+        max_length=2,
     )
 
     class Meta:
@@ -787,6 +804,27 @@ class AffiliateLinkWriteSerializer(serializers.ModelSerializer):
             "position": {"required": False},
             "is_active": {"required": False},
         }
+
+    def validate_country(self, value):
+        """Aceita o código do registro e devolve a instância de Market.
+
+        Código do registro -> cria a linha se ainda não existir (get_or_create).
+        Código fora do registro -> aceita apenas se o mercado já estiver
+        cadastrado no banco (ex.: criado no admin).
+        """
+        code = (value or "").strip().upper()
+        if not code:
+            return None
+
+        market = ensure_market(code)
+        if market is None:
+            market = Market.objects.filter(code=code).first()
+        if market is None:
+            raise serializers.ValidationError(
+                f"País desconhecido: {code}. Use um código do registro de mercados "
+                "(ex.: BR, US, AR)."
+            )
+        return market
 
     def _current(self, attrs, field):
         if field in attrs:
@@ -828,7 +866,7 @@ class AffiliateLinkWriteSerializer(serializers.ModelSerializer):
 
 
 # --------------------------------------------------------------------------- #
-# Specification attributes (key catalog)
+# Write: specification attributes (catalog of keys)
 # --------------------------------------------------------------------------- #
 
 class SpecificationAttributeSerializer(serializers.ModelSerializer):
@@ -886,6 +924,8 @@ class ProductWriteSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Product
+        # `markets` saiu: o mercado do anúncio é derivado dos links de afiliado
+        # e consolidado em Product.markets_mask (FLAG, não editável).
         fields = (
             "name",
             "slug",

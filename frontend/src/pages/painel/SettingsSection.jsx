@@ -1,35 +1,55 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Save, RotateCcw, Image as ImageIcon, Globe, MessageSquare, Search,
-  Palette, Building2, Phone, Upload,
+  Palette, Building2, Phone, Upload, Sparkles,
 } from 'lucide-react';
 import { useAsync } from '../../lib/hooks';
 import { fetchSiteSettings, saveSiteSettings } from '../../lib/store';
 import { mediaUrl } from '../../lib/api';
 import {
-  LOGO_GRADIENT_DIRECTIONS, logoEffectFromSettings,
+  LOGO_GRADIENT_DIRECTIONS, LOGO_CLIP_TYPES, logoEffectFromSettings,
 } from '../../lib/logoEffect';
 import BrandLogo from '../../components/BrandLogo';
 import {
-  inputCls, labelCls, btnGold, btnGhost, SectionHeader, ErrorBox, PendingEndpoint,
+  inputCls, labelCls, btnGold, btnGhost, Modal, SectionHeader, ErrorBox, PendingEndpoint,
 } from './ui';
 
 /* Fields of backend/siteconfig/models.py -> SiteSettings (SingletonModel) */
+
+/* Transparência: cada logo tem o seu próprio conjunto de campos, prefixado com
+   o nome do campo de imagem (primary_logo_* / secondary_logo_*). */
+const EFEITO_CAMPOS = (prefixo) => [
+  `${prefixo}_chroma_enabled`,
+  `${prefixo}_chroma_color`,
+  `${prefixo}_chroma_tolerance`,
+  `${prefixo}_gradient_enabled`,
+  `${prefixo}_gradient_type`,
+  `${prefixo}_gradient_direction`,
+  `${prefixo}_gradient_start`,
+  `${prefixo}_gradient_end`,
+  `${prefixo}_clip_enabled`,
+  `${prefixo}_clip_type`,
+];
+
+const LOGO_EFEITO_TITULOS = {
+  primary_logo: 'Transparência do logo principal',
+  secondary_logo: 'Transparência do logo secundário',
+};
+
 const CAMPOS = [
   'site_name', 'tagline',
-  'header_title', 'header_subtitle', 'header_text',
+  'header_title', 'header_subtitle', 'header_text', 'header_cta_label', 'header_cta_url',
   'footer_text', 'footer_copyright',
   'contact_email', 'contact_phone', 'contact_whatsapp', 'contact_hours',
   'primary_logo', 'secondary_logo', 'favicon',
-  'logo_chroma_enabled', 'logo_chroma_color', 'logo_chroma_tolerance',
-  'logo_gradient_enabled', 'logo_gradient_type', 'logo_gradient_direction',
-  'logo_gradient_start', 'logo_gradient_end',
+  ...EFEITO_CAMPOS('primary_logo'),
+  ...EFEITO_CAMPOS('secondary_logo'),
   'meta_description',
 ];
 
 const IMAGENS = ['primary_logo', 'secondary_logo', 'favicon'];
-const BOOLEANOS = ['logo_chroma_enabled', 'logo_gradient_enabled'];
-const NUMEROS = ['logo_chroma_tolerance', 'logo_gradient_start', 'logo_gradient_end'];
+const BOOLEANOS = CAMPOS.filter((k) => k.endsWith('_enabled'));
+const NUMEROS = CAMPOS.filter((k) => /_(tolerance|start|end)$/.test(k));
 const VAZIO = CAMPOS.reduce((acc, k) => ({ ...acc, [k]: '' }), {});
 
 const somenteDigitos = (valor) => String(valor || '').replace(/\D/g, '');
@@ -42,6 +62,20 @@ function textoDe(valor) {
   if (typeof valor === 'number') return String(valor);
   if (typeof valor === 'object') return valor.url || valor.imagem || '';
   return String(valor);
+}
+
+/* Converte os campos do formulário (sempre texto) no objeto que o
+   logoEffectFromSettings espera — booleanos e números de verdade. */
+function efeitoDe(prefixo, form) {
+  const dados = {};
+  EFEITO_CAMPOS(prefixo).forEach((campo) => {
+    const curto = campo.slice(prefixo.length + 1);
+    const bruto = form[campo];
+    if (BOOLEANOS.includes(campo)) dados[campo] = bruto === 'true' || bruto === true;
+    else if (NUMEROS.includes(campo)) dados[campo] = Number(bruto || 0);
+    else dados[campo] = bruto || '';
+  });
+  return logoEffectFromSettings(dados, prefixo.replace('_logo', ''));
 }
 
 function Bloco({ icon: Icon, titulo, descricao, children }) {
@@ -70,7 +104,7 @@ function Contador({ atual, max }) {
   );
 }
 
-function CampoImagem({ chave, rotulo, valor, arquivo, onTexto, onArquivo, dica }) {
+function CampoImagem({ chave, rotulo, valor, arquivo, onTexto, onArquivo, dica, acao }) {
   const preview = useMemo(
     () => (arquivo ? URL.createObjectURL(arquivo) : mediaUrl(valor)),
     [arquivo, valor]
@@ -130,11 +164,254 @@ function CampoImagem({ chave, rotulo, valor, arquivo, onTexto, onArquivo, dica }
           </button>
         ) : null}
       </div>
+      {acao && <div className="mt-2 flex flex-wrap items-center gap-2">{acao}</div>}
       {arquivo && (
         <p className="mt-1 text-[11px] text-[#D4AF37]">Arquivo selecionado: {arquivo.name}</p>
       )}
       {dica && <p className="mt-1 text-[11px] text-neutral-600">{dica}</p>}
     </div>
+  );
+}
+
+/* ---------------------- janela de transparência do logo ---------------------- */
+
+/*
+ * Modal de um logo só: a pré-visualização e os controles (chroma key,
+ * gradiente e clip) ficam aqui dentro. As opções da janela são apenas
+ * "Salvar alterações" (grava no servidor) e "Fechar" (o ✕ do cabeçalho).
+ */
+function LogoEffectDialog({ titulo, src, valores, onClose, onSave, saving, error }) {
+  const [ef, setEf] = useState(() => ({
+    chroma_enabled: valores.chroma_enabled === 'true' || valores.chroma_enabled === true,
+    chroma_color: valores.chroma_color || '#000000',
+    chroma_tolerance: Number(valores.chroma_tolerance ?? 12) || 0,
+    gradient_enabled: valores.gradient_enabled === 'true' || valores.gradient_enabled === true,
+    gradient_type: valores.gradient_type || 'linear',
+    gradient_direction: valores.gradient_direction || 'to bottom',
+    gradient_start: Number(valores.gradient_start ?? 100) || 0,
+    gradient_end: Number(valores.gradient_end ?? 0) || 0,
+    clip_enabled: valores.clip_enabled === 'true' || valores.clip_enabled === true,
+    clip_type: valores.clip_type || 'radial',
+  }));
+
+  const set = (k, v) => setEf((f) => ({ ...f, [k]: v }));
+  const gradienteRadial = ef.gradient_type === 'radial';
+
+  return (
+    <Modal title={titulo} onClose={onClose} wide>
+      <div className="space-y-4">
+        <ErrorBox error={error} />
+
+        {/* PRÉ-VISUALIZAÇÃO — sobre o xadrez, para a transparência aparecer */}
+        <div className="flex flex-wrap items-center gap-4">
+          <div
+            className="grid h-40 w-40 shrink-0 place-items-center overflow-hidden rounded-lg border border-neutral-800"
+            style={{
+              backgroundImage: 'repeating-conic-gradient(#1f1f1f 0% 25%, #121212 0% 50%)',
+              backgroundSize: '16px 16px',
+            }}
+          >
+            {src ? (
+              <BrandLogo
+                src={src}
+                alt=""
+                effect={ef}
+                className="max-h-full max-w-full object-contain p-2"
+              />
+            ) : (
+              <span className="px-2 text-center text-[11px] text-neutral-600">
+                Envie o logo para ver a pré-visualização
+              </span>
+            )}
+          </div>
+          <p className="max-w-xs text-[11px] leading-relaxed text-neutral-600">
+            PNG com canal alfa já é exibido com a transparência original. Use o chroma key quando
+            o fundo for de uma cor única, o gradiente para esmaecer o logo e o clip para
+            recortá-lo em círculo (radial) ou em quadrado (quadrangular).
+          </p>
+        </div>
+
+        {/* CHROMA KEY */}
+        <div className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4">
+          <label className="flex items-center gap-2 text-sm text-neutral-200">
+            <input
+              type="checkbox"
+              checked={ef.chroma_enabled}
+              onChange={(e) => set('chroma_enabled', e.target.checked)}
+              className="h-4 w-4 accent-[#D4AF37]"
+            />
+            Remover cor de fundo (chroma key)
+          </label>
+
+          <div className="mt-3 grid gap-4 sm:grid-cols-[auto_1fr]">
+            <div>
+              <label className={labelCls}>Cor do fundo</label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="color"
+                  value={/^#[0-9A-Fa-f]{6}$/.test(ef.chroma_color || '') ? ef.chroma_color : '#000000'}
+                  onChange={(e) => set('chroma_color', e.target.value)}
+                  className="h-9 w-12 cursor-pointer rounded-lg border border-neutral-700 bg-neutral-800 p-1"
+                />
+                <input
+                  className={`${inputCls} w-28 font-mono`}
+                  maxLength={7}
+                  value={ef.chroma_color}
+                  onChange={(e) => set('chroma_color', e.target.value)}
+                  placeholder="#000000"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className={labelCls}>Tolerância: {Number(ef.chroma_tolerance || 0)}%</label>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={Number(ef.chroma_tolerance || 0)}
+                onChange={(e) => set('chroma_tolerance', Number(e.target.value))}
+                className="h-9 w-full accent-[#D4AF37]"
+              />
+              <p className="mt-1 text-[11px] text-neutral-600">
+                Quanto maior, mais tons próximos da cor escolhida também ficam transparentes.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* GRADIENTE */}
+        <div className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4">
+          <label className="flex items-center gap-2 text-sm text-neutral-200">
+            <input
+              type="checkbox"
+              checked={ef.gradient_enabled}
+              onChange={(e) => set('gradient_enabled', e.target.checked)}
+              className="h-4 w-4 accent-[#D4AF37]"
+            />
+            Aplicar gradiente de transparência
+          </label>
+
+          <div className="mt-3 grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className={labelCls}>Tipo</label>
+              <select
+                className={inputCls}
+                value={ef.gradient_type || 'linear'}
+                onChange={(e) => set('gradient_type', e.target.value)}
+              >
+                <option value="linear">Linear</option>
+                <option value="radial">Radial (do centro para as bordas)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className={labelCls}>Direção (gradiente linear)</label>
+              <select
+                className={`${inputCls} disabled:opacity-40`}
+                value={ef.gradient_direction || 'to bottom'}
+                onChange={(e) => set('gradient_direction', e.target.value)}
+                disabled={gradienteRadial}
+                title={
+                  gradienteRadial
+                    ? 'O gradiente radial não usa direção'
+                    : 'Sentido do gradiente linear'
+                }
+              >
+                {LOGO_GRADIENT_DIRECTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className={labelCls}>
+                Opacidade inicial: {Number(ef.gradient_start || 0)}%
+              </label>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={Number(ef.gradient_start || 0)}
+                onChange={(e) => set('gradient_start', Number(e.target.value))}
+                className="h-9 w-full accent-[#D4AF37]"
+              />
+            </div>
+
+            <div>
+              <label className={labelCls}>Opacidade final: {Number(ef.gradient_end || 0)}%</label>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={Number(ef.gradient_end || 0)}
+                onChange={(e) => set('gradient_end', Number(e.target.value))}
+                className="h-9 w-full accent-[#D4AF37]"
+              />
+            </div>
+          </div>
+
+          <p className="mt-2 text-[11px] text-neutral-600">
+            O gradiente multiplica a transparência já existente da imagem: 100% mantém o pixel
+            como está e 0% deixa totalmente transparente.
+          </p>
+        </div>
+
+        {/* CLIP */}
+        <div className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4">
+          <label className="flex items-center gap-2 text-sm text-neutral-200">
+            <input
+              type="checkbox"
+              checked={ef.clip_enabled}
+              onChange={(e) => set('clip_enabled', e.target.checked)}
+              className="h-4 w-4 accent-[#D4AF37]"
+            />
+            Recortar o logo (clip)
+          </label>
+
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {LOGO_CLIP_TYPES.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => set('clip_type', option.value)}
+                aria-pressed={ef.clip_type === option.value}
+                disabled={!ef.clip_enabled}
+                className={`rounded-lg border px-3 py-2 text-xs transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                  ef.clip_type === option.value
+                    ? 'border-[#D4AF37] bg-[#D4AF37]/10 text-[#D4AF37]'
+                    : 'border-neutral-700 text-neutral-400 hover:border-[#D4AF37]/50'
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+
+          <p className="mt-2 text-[11px] text-neutral-600">
+            Radial recorta em círculo (elipse inscrita na imagem). Quadrangular recorta no maior
+            quadrado centralizado que cabe na imagem — o que sobra nas laterais ou no topo é
+            descartado.
+          </p>
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => onSave(ef)}
+            disabled={saving}
+            className={btnGold}
+          >
+            {saving ? 'Salvando...' : 'Salvar alterações'}
+          </button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
@@ -147,6 +424,11 @@ export default function SettingsSection() {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState(null);
   const [saving, setSaving] = useState(false);
+
+  /* Janela de transparência aberta (prefixo do logo) e seu estado. */
+  const [efeitoAberto, setEfeitoAberto] = useState(null);
+  const [efeitoSaving, setEfeitoSaving] = useState(false);
+  const [efeitoErr, setEfeitoErr] = useState(null);
 
   useEffect(() => {
     if (!data) return;
@@ -179,6 +461,14 @@ export default function SettingsSection() {
     [files.primary_logo, form.primary_logo]
   );
 
+  const secondaryPreview = useMemo(
+    () =>
+      files.secondary_logo
+        ? URL.createObjectURL(files.secondary_logo)
+        : mediaUrl(form.secondary_logo),
+    [files.secondary_logo, form.secondary_logo]
+  );
+
   useEffect(
     () => () => {
       if (files.primary_logo) URL.revokeObjectURL(logoPreview);
@@ -186,32 +476,16 @@ export default function SettingsSection() {
     [files.primary_logo, logoPreview]
   );
 
-  /* Logo transparency currently being edited (drives the live preview). */
-  const efeitoLogo = useMemo(
-    () =>
-      logoEffectFromSettings({
-        logo_chroma_enabled: form.logo_chroma_enabled === 'true',
-        logo_chroma_color: form.logo_chroma_color || '#000000',
-        logo_chroma_tolerance: Number(form.logo_chroma_tolerance || 0),
-        logo_gradient_enabled: form.logo_gradient_enabled === 'true',
-        logo_gradient_type: form.logo_gradient_type || 'linear',
-        logo_gradient_direction: form.logo_gradient_direction || 'to bottom',
-        logo_gradient_start: Number(form.logo_gradient_start || 0),
-        logo_gradient_end: Number(form.logo_gradient_end || 0),
-      }),
-    [
-      form.logo_chroma_enabled,
-      form.logo_chroma_color,
-      form.logo_chroma_tolerance,
-      form.logo_gradient_enabled,
-      form.logo_gradient_type,
-      form.logo_gradient_direction,
-      form.logo_gradient_start,
-      form.logo_gradient_end,
-    ]
+  useEffect(
+    () => () => {
+      if (files.secondary_logo) URL.revokeObjectURL(secondaryPreview);
+    },
+    [files.secondary_logo, secondaryPreview]
   );
 
-  const gradienteRadial = form.logo_gradient_type === 'radial';
+  /* Logo principal em edição — efeito individual dele (usado na pré-visualização
+     lateral do site). */
+  const efeitoLogo = useMemo(() => efeitoDe('primary_logo', form), [form]);
 
   function descartar() {
     setForm(original);
@@ -290,6 +564,54 @@ export default function SettingsSection() {
       setErr(e2);
     } finally {
       setSaving(false);
+    }
+  }
+
+  /* --------------------- transparência de um logo (modal) --------------------- */
+
+  function valoresDoLogo(prefixo) {
+    const valores = {};
+    EFEITO_CAMPOS(prefixo).forEach((campo) => {
+      valores[campo.slice(prefixo.length + 1)] = form[campo];
+    });
+    return valores;
+  }
+
+  async function salvarEfeito(ef) {
+    const prefixo = efeitoAberto;
+    if (!prefixo) return;
+    setEfeitoErr(null);
+
+    const payload = {};
+    EFEITO_CAMPOS(prefixo).forEach((campo) => {
+      const curto = campo.slice(prefixo.length + 1);
+      const valor = ef[curto];
+      if (BOOLEANOS.includes(campo)) payload[campo] = Boolean(valor);
+      else if (NUMEROS.includes(campo)) payload[campo] = Number(valor) || 0;
+      else payload[campo] = valor || '';
+    });
+
+    setEfeitoSaving(true);
+    try {
+      await saveSiteSettings(payload);
+
+      /* Reflete o que foi gravado no formulário e na referência: esses campos
+         deixam de aparecer como alteração pendente na página. */
+      const texto = {};
+      Object.entries(payload).forEach(([campo, valor]) => {
+        texto[campo] =
+          typeof valor === 'boolean' ? (valor ? 'true' : 'false') : String(valor);
+      });
+      setForm((f) => ({ ...f, ...texto }));
+      setOriginal((o) => ({ ...o, ...texto }));
+
+      setEfeitoAberto(null);
+      setMsg('Transparência salva com sucesso.');
+      setTimeout(() => setMsg(''), 3000);
+    } catch (e2) {
+      setEfeitoErr(e2);
+    } finally {
+      setEfeitoSaving(false);
     }
   }
 
@@ -532,7 +854,7 @@ export default function SettingsSection() {
             <Bloco
               icon={ImageIcon}
               titulo="Marca e imagens"
-              descricao="Logo principal, logo secundária e favicon."
+              descricao="Logo principal, logo secundária e favicon. A transparência é configurada individualmente, logo a logo."
             >
               <CampoImagem
                 chave="primary_logo"
@@ -542,6 +864,19 @@ export default function SettingsSection() {
                 onTexto={(v) => set('primary_logo', v)}
                 onArquivo={(f) => setFiles((s) => ({ ...s, primary_logo: f }))}
                 dica="Aparece no topo do site. Enviar arquivo exige multipart em PATCH /api/home/."
+                acao={
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEfeitoErr(null);
+                      setEfeitoAberto('primary_logo');
+                    }}
+                    className={`${btnGhost} inline-flex items-center gap-1.5 whitespace-nowrap`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Transparência do logo principal
+                  </button>
+                }
               />
               <CampoImagem
                 chave="secondary_logo"
@@ -551,6 +886,19 @@ export default function SettingsSection() {
                 onTexto={(v) => set('secondary_logo', v)}
                 onArquivo={(f) => setFiles((s) => ({ ...s, secondary_logo: f }))}
                 dica="Versão alternativa (ex.: fundo claro ou versão reduzida)."
+                acao={
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEfeitoErr(null);
+                      setEfeitoAberto('secondary_logo');
+                    }}
+                    className={`${btnGhost} inline-flex items-center gap-1.5 whitespace-nowrap`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Transparência do logo secundário
+                  </button>
+                }
               />
               <CampoImagem
                 chave="favicon"
@@ -561,187 +909,6 @@ export default function SettingsSection() {
                 onArquivo={(f) => setFiles((s) => ({ ...s, favicon: f }))}
                 dica="Ícone da aba do navegador (PNG ou ICO)."
               />
-            </Bloco>
-
-            {/* LOGO TRANSPARENCY */}
-            <Bloco
-              icon={ImageIcon}
-              titulo="Transparência do logo"
-              descricao="Remove a cor de fundo (chroma key) e/ou aplica um gradiente de transparência sobre o logo. Vale para a logo principal (home) e a secundária (navbar)."
-            >
-              {/* Live preview over a checkerboard, so transparency is visible */}
-              <div className="flex flex-wrap items-center gap-4">
-                <div
-                  className="grid h-28 w-28 shrink-0 place-items-center overflow-hidden rounded-lg border border-neutral-800"
-                  style={{
-                    backgroundImage:
-                      'repeating-conic-gradient(#1f1f1f 0% 25%, #121212 0% 50%)',
-                    backgroundSize: '16px 16px',
-                  }}
-                >
-                  {logoPreview ? (
-                    <BrandLogo
-                      src={logoPreview}
-                      alt=""
-                      effect={efeitoLogo}
-                      className="max-h-full max-w-full object-contain p-2"
-                    />
-                  ) : (
-                    <span className="px-2 text-center text-[11px] text-neutral-600">
-                      Envie a logo principal para ver a pré-visualização
-                    </span>
-                  )}
-                </div>
-                <p className="max-w-sm text-[11px] leading-relaxed text-neutral-600">
-                  PNG com canal alfa já é exibido com a transparência original — não precisa
-                  ativar nada aqui. Use o chroma key quando o fundo for de uma cor única e o
-                  gradiente para esmaecer o logo sobre o painel.
-                </p>
-              </div>
-
-              {/* Chroma key */}
-              <div className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4">
-                <label className="flex items-center gap-2 text-sm text-neutral-200">
-                  <input
-                    type="checkbox"
-                    checked={form.logo_chroma_enabled === 'true'}
-                    onChange={(e) =>
-                      set('logo_chroma_enabled', e.target.checked ? 'true' : 'false')
-                    }
-                    className="h-4 w-4 accent-[#D4AF37]"
-                  />
-                  Remover cor de fundo (chroma key)
-                </label>
-
-                <div className="mt-3 grid gap-4 sm:grid-cols-[auto_1fr]">
-                  <div>
-                    <label className={labelCls}>Cor do fundo</label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="color"
-                        value={
-                          /^#[0-9A-Fa-f]{6}$/.test(form.logo_chroma_color || '')
-                            ? form.logo_chroma_color
-                            : '#000000'
-                        }
-                        onChange={(e) => set('logo_chroma_color', e.target.value)}
-                        className="h-9 w-12 cursor-pointer rounded-lg border border-neutral-700 bg-neutral-800 p-1"
-                      />
-                      <input
-                        className={`${inputCls} w-28 font-mono`}
-                        maxLength={7}
-                        value={form.logo_chroma_color}
-                        onChange={(e) => set('logo_chroma_color', e.target.value)}
-                        placeholder="#000000"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className={labelCls}>
-                      Tolerância: {Number(form.logo_chroma_tolerance || 0)}%
-                    </label>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={1}
-                      value={Number(form.logo_chroma_tolerance || 0)}
-                      onChange={(e) => set('logo_chroma_tolerance', e.target.value)}
-                      className="h-9 w-full accent-[#D4AF37]"
-                    />
-                    <p className="mt-1 text-[11px] text-neutral-600">
-                      Quanto maior, mais tons próximos da cor escolhida também ficam
-                      transparentes.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Transparency gradient */}
-              <div className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4">
-                <label className="flex items-center gap-2 text-sm text-neutral-200">
-                  <input
-                    type="checkbox"
-                    checked={form.logo_gradient_enabled === 'true'}
-                    onChange={(e) =>
-                      set('logo_gradient_enabled', e.target.checked ? 'true' : 'false')
-                    }
-                    className="h-4 w-4 accent-[#D4AF37]"
-                  />
-                  Aplicar gradiente de transparência
-                </label>
-
-                <div className="mt-3 grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label className={labelCls}>Tipo</label>
-                    <select
-                      className={inputCls}
-                      value={form.logo_gradient_type || 'linear'}
-                      onChange={(e) => set('logo_gradient_type', e.target.value)}
-                    >
-                      <option value="linear">Linear</option>
-                      <option value="radial">Radial (do centro para as bordas)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className={labelCls}>Direção (gradiente linear)</label>
-                    <select
-                      className={`${inputCls} disabled:opacity-40`}
-                      value={form.logo_gradient_direction || 'to bottom'}
-                      onChange={(e) => set('logo_gradient_direction', e.target.value)}
-                      disabled={gradienteRadial}
-                      title={
-                        gradienteRadial
-                          ? 'O gradiente radial não usa direção'
-                          : 'Sentido do gradiente linear'
-                      }
-                    >
-                      {LOGO_GRADIENT_DIRECTIONS.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className={labelCls}>
-                      Opacidade inicial: {Number(form.logo_gradient_start || 0)}%
-                    </label>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={1}
-                      value={Number(form.logo_gradient_start || 0)}
-                      onChange={(e) => set('logo_gradient_start', e.target.value)}
-                      className="h-9 w-full accent-[#D4AF37]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className={labelCls}>
-                      Opacidade final: {Number(form.logo_gradient_end || 0)}%
-                    </label>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={1}
-                      value={Number(form.logo_gradient_end || 0)}
-                      onChange={(e) => set('logo_gradient_end', e.target.value)}
-                      className="h-9 w-full accent-[#D4AF37]"
-                    />
-                  </div>
-                </div>
-
-                <p className="mt-2 text-[11px] text-neutral-600">
-                  O gradiente multiplica a transparência já existente da imagem: 100% mantém o
-                  pixel como está e 0% deixa totalmente transparente.
-                </p>
-              </div>
             </Bloco>
 
             {/* SEO */}
@@ -801,6 +968,11 @@ export default function SettingsSection() {
                     {form.header_text}
                   </p>
                 )}
+                {form.header_cta_label && (
+                  <span className="mt-3 inline-flex items-center rounded-lg bg-[#D4AF37] px-3 py-1.5 text-xs font-semibold text-black">
+                    {form.header_cta_label}
+                  </span>
+                )}
               </div>
 
               <div className="border-t border-neutral-800 px-4 py-3">
@@ -832,6 +1004,23 @@ export default function SettingsSection() {
             </p>
           </aside>
         </form>
+      )}
+
+      {/* TRANSPARÊNCIA DE UM LOGO — modal próprio, com preview e opções */}
+      {efeitoAberto && (
+        <LogoEffectDialog
+          titulo={LOGO_EFEITO_TITULOS[efeitoAberto] || 'Transparência do logo'}
+          src={efeitoAberto === 'primary_logo' ? logoPreview : secondaryPreview}
+          valores={valoresDoLogo(efeitoAberto)}
+          saving={efeitoSaving}
+          error={efeitoErr}
+          onClose={() => {
+            if (efeitoSaving) return;
+            setEfeitoAberto(null);
+            setEfeitoErr(null);
+          }}
+          onSave={salvarEfeito}
+        />
       )}
     </section>
   );
