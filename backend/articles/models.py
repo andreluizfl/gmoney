@@ -70,9 +70,18 @@ class Article(TimeStampedModel):
     def save(self, *args, **kwargs):
         if not self.slug:
             self.slug = unique_slug(Article, self.title, fallback="artigo", max_length=220)
-        # Registro temporal automático: o sistema carimba a data de publicação.
-        if self.is_published and self.published_at is None:
-            self.published_at = timezone.now()
+        # Registro temporal automático: o sistema carimba a data de publicação —
+        # inclusive quando o artigo é republicado depois de despublicado.
+        if self.is_published:
+            era_publicado = False
+            if not self._state.adding:
+                era_publicado = bool(
+                    Article.objects.filter(pk=self.pk)
+                    .values_list("is_published", flat=True)
+                    .first()
+                )
+            if self.published_at is None or not era_publicado:
+                self.published_at = timezone.now()
         super().save(*args, **kwargs)
 
     @property

@@ -20,10 +20,18 @@ const VAZIO = {
   is_active: true,
 };
 
+const STATUS_OPTIONS = [
+  { value: 'ativo', label: 'Ativo' },
+  { value: 'inativo', label: 'Inativo' },
+  { value: 'todos', label: 'Ambos' },
+];
+
 /* ------------------------------- árvore ------------------------------- */
 
+/* Ordem alfabética crescente pelo nome — a lista é uma árvore, então cada
+   nível é ordenado pelo nome. */
 function ordenar(a, b) {
-  return (a.position || 0) - (b.position || 0) || String(a.nome).localeCompare(String(b.nome));
+  return String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR');
 }
 
 // Monta a árvore a partir da lista plana devolvida por /api/categories/.
@@ -83,15 +91,48 @@ export default function CategoriesSection() {
   const categorias = data || [];
   const produtos = produtosData || [];
 
+  /* Filtros da lista: busca por nome e status */
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('todos');
+
+  /* Categorias visíveis: quem casa com o filtro MAIS os seus ancestrais, para
+     a hierarquia não desaparecer da tela. */
+  const categoriasVisiveis = useMemo(() => {
+    const termo = search.trim().toLowerCase();
+    const passaStatus = (c) =>
+      statusFilter === 'todos' ||
+      (statusFilter === 'ativo' ? c.is_active !== false : c.is_active === false);
+
+    if (!termo && statusFilter === 'todos') return categorias;
+
+    const porSlug = new Map(categorias.map((c) => [c.slug, c]));
+    const manter = new Set();
+
+    categorias.forEach((c) => {
+      if (!passaStatus(c)) return;
+      if (termo && !String(c.nome || '').toLowerCase().includes(termo)) return;
+      manter.add(c.slug);
+      let pai = c.parent;
+      let guarda = 0;
+      while (pai && porSlug.has(pai) && guarda < 20) {
+        manter.add(pai);
+        pai = porSlug.get(pai).parent;
+        guarda += 1;
+      }
+    });
+
+    return categorias.filter((c) => manter.has(c.slug));
+  }, [categorias, search, statusFilter]);
+
   const arvore = useMemo(() => {
-    const nos = montarArvore(categorias);
+    const nos = montarArvore(categoriasVisiveis);
     const marcar = (node) => {
       node.cat._temFilhos = node.children.length > 0;
       node.children.forEach(marcar);
     };
     nos.forEach(marcar);
     return nos;
-  }, [categorias]);
+  }, [categoriasVisiveis]);
 
   const [fechados, setFechados] = useState(() => new Set());
   const [formAberto, setFormAberto] = useState(false);
@@ -113,6 +154,13 @@ export default function CategoriesSection() {
       else next.add(slug);
       return next;
     });
+  }
+
+  const hasFilter = statusFilter !== 'todos' || Boolean(search.trim());
+
+  function limparFiltros() {
+    setSearch('');
+    setStatusFilter('todos');
   }
 
   // Caminho legível de cada categoria: "Eletrodomésticos › Cozinha › Geladeiras"
@@ -281,18 +329,12 @@ export default function CategoriesSection() {
                   {aberto ? '−' : '+'}
                 </button>
               ) : (
-                <span className="h-5 w-5 shrink-0" />
+                <span className="inline-block h-5 w-5 shrink-0" aria-hidden />
               )}
 
-              <span className="text-neutral-100">{cat.nome}</span>
+              {cat.nome}
 
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] uppercase tracking-wide ${
-                  tipo === 'grupo'
-                    ? 'bg-[#D4AF37]/15 text-[#D4AF37]'
-                    : 'bg-neutral-800 text-neutral-400'
-                }`}
-              >
+              <span className="rounded border border-neutral-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-neutral-500">
                 {tipo === 'grupo' ? 'Grupo' : 'Produto'}
               </span>
             </div>
@@ -308,10 +350,10 @@ export default function CategoriesSection() {
 
           <td className="py-3 pr-3">
             <span
-              className={`rounded-full px-2 py-0.5 text-xs ${
+              className={`rounded-full border px-2 py-0.5 text-[11px] ${
                 cat.is_active === false
-                  ? 'bg-neutral-800 text-neutral-400'
-                  : 'bg-green-950/60 text-green-400'
+                  ? 'border-neutral-700 bg-neutral-900 text-neutral-400'
+                  : 'border-green-800 bg-green-950/40 text-green-300'
               }`}
             >
               {cat.is_active === false ? 'Inativa' : 'Ativa'}
@@ -349,15 +391,65 @@ export default function CategoriesSection() {
     <section className="space-y-5">
       <SectionHeader
         title="Categorias"
-        subtitle={`${categorias.length} nó(s): ${totalGrupos} grupo(s) e ${
-          categorias.length - totalGrupos
-        } categoria(s) de produto.`}
+        subtitle={
+          hasFilter
+            ? `${categoriasVisiveis.length} de ${categorias.length} nó(s)`
+            : `${categorias.length} nó(s): ${totalGrupos} grupo(s) e ${
+                categorias.length - totalGrupos
+              } categoria(s) de produto.`
+        }
         action={
-          <button onClick={() => abrirNova('')} className={btnGold}>
-            + Nova categoria (grupo)
-          </button>
+          <div className="flex items-center gap-2">
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar categoria..."
+              className="w-44 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-sm text-white focus:border-[#D4AF37] focus:outline-none"
+            />
+            <button onClick={() => abrirNova('')} className={btnGold}>
+              + Nova categoria
+            </button>
+          </div>
         }
       />
+
+      {/* FILTROS */}
+      <div className="flex flex-col gap-3 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <fieldset className="flex items-center gap-3">
+          <legend className="sr-only">Status</legend>
+          Status
+          {STATUS_OPTIONS.map((option) => (
+            <label
+              key={option.value}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                statusFilter === option.value
+                  ? 'border-[#D4AF37] bg-[#D4AF37]/10 text-[#D4AF37]'
+                  : 'border-neutral-700 text-neutral-400 hover:border-[#D4AF37]/50'
+              }`}
+            >
+              <input
+                type="radio"
+                name="filter-category-status"
+                value={option.value}
+                checked={statusFilter === option.value}
+                onChange={() => setStatusFilter(option.value)}
+                className="h-3.5 w-3.5 accent-[#D4AF37]"
+              />
+              {option.label}
+            </label>
+          ))}
+        </fieldset>
+
+        {hasFilter && (
+          <button
+            type="button"
+            onClick={limparFiltros}
+            className="shrink-0 text-xs text-neutral-400 underline underline-offset-4 transition hover:text-[#D4AF37]"
+          >
+            Limpar filtros
+          </button>
+        )}
+      </div>
 
       {msg && <p className="text-xs text-green-400">{msg}</p>}
       <ErrorBox error={err} />
@@ -365,7 +457,7 @@ export default function CategoriesSection() {
       <p className="text-xs text-neutral-500">
         <strong className="text-neutral-300">Grupo</strong> (ex.: Eletrodomésticos) pode conter outros grupos ou
         categorias de produto. <strong className="text-neutral-300">Produto</strong> (ex.: Geladeiras) é a folha —
-        é nela que os produtos são cadastrados.
+        é nela que os produtos são cadastrados. A lista é exibida em ordem alfabética pelo nome.
       </p>
 
       <ErrorBox error={error} />
@@ -391,7 +483,9 @@ export default function CategoriesSection() {
               {arvore.length === 0 && (
                 <tr>
                   <td colSpan={6} className="py-6 text-center text-neutral-500">
-                    Nenhuma categoria cadastrada. Comece criando um grupo, como "Eletrodomésticos".
+                    {categorias.length === 0
+                      ? 'Nenhuma categoria cadastrada. Comece criando um grupo, como "Eletrodomésticos".'
+                      : 'Nenhuma categoria encontrada com os filtros aplicados.'}
                   </td>
                 </tr>
               )}

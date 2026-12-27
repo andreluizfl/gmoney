@@ -671,7 +671,6 @@ class SpecificationTemplateSerializer(serializers.ModelSerializer):
             "category",
             "category_name",
             "description",
-            "position",
             "is_active",
             "items",
         )
@@ -685,10 +684,9 @@ class SpecificationTemplateWriteSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = SpecificationTemplate
-        fields = ("name", "category", "description", "position", "is_active", "items")
+        fields = ("name", "category", "description", "is_active", "items")
         extra_kwargs = {
             "description": {"required": False, "allow_blank": True},
-            "position": {"required": False},
             "is_active": {"required": False},
         }
 

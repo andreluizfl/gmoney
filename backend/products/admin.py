@@ -87,12 +87,12 @@ class SpecificationTemplateItemInline(admin.TabularInline):
 
 @admin.register(SpecificationTemplate)
 class SpecificationTemplateAdmin(admin.ModelAdmin):
-    list_display = ("name", "category", "qtd_itens", "position", "is_active")
+    list_display = ("name", "category", "qtd_itens", "is_active")
     list_filter = ("is_active", "category")
     search_fields = ("name", "description", "category__name")
     autocomplete_fields = ("category",)
-    list_editable = ("position", "is_active")
-    ordering = ("position", "name")
+    list_editable = ("is_active",)
+    ordering = ("name",)
     inlines = [SpecificationTemplateItemInline]
     list_per_page = 50
 

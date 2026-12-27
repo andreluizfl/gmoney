@@ -43,6 +43,12 @@ const BLOCO_LABEL = {
   gift: 'Carrossel de presentes',
 };
 
+const STATUS_OPTIONS = [
+  { value: 'publicado', label: 'Publicado' },
+  { value: 'nao_publicado', label: 'Não publicado' },
+  { value: 'todos', label: 'Ambos' },
+];
+
 let seq = 0;
 const novaChave = () => `b${Date.now()}${seq++}`;
 
@@ -878,13 +884,37 @@ export default function ArticlesSection() {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteErr, setDeleteErr] = useState(null);
 
+  /* Filtros da lista */
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('todos');
+
+  /* Ordem de criação: o artigo mais recente aparece primeiro. */
   const lista = useMemo(
     () =>
       [...(data || [])].sort((a, b) =>
-        String(b.published_at || '').localeCompare(String(a.published_at || ''))
+        String(b.created_at || '').localeCompare(String(a.created_at || ''))
       ),
     [data]
   );
+
+  const visible = useMemo(() => {
+    let itens = lista;
+
+    if (statusFilter === 'publicado') itens = itens.filter((a) => a.is_published);
+    if (statusFilter === 'nao_publicado') itens = itens.filter((a) => !a.is_published);
+
+    const termo = search.trim().toLowerCase();
+    if (termo) itens = itens.filter((a) => String(a.title || '').toLowerCase().includes(termo));
+
+    return itens;
+  }, [lista, statusFilter, search]);
+
+  const hasFilter = statusFilter !== 'todos' || Boolean(search.trim());
+
+  function limparFiltros() {
+    setSearch('');
+    setStatusFilter('todos');
+  }
 
   const pending = error && (error.status === 404 || error.status === 405);
 
@@ -951,16 +981,64 @@ export default function ArticlesSection() {
     <section className="space-y-6">
       <SectionHeader
         title="Artigos"
-        subtitle={`${lista.length} cadastrado(s)`}
+        subtitle={
+          hasFilter
+            ? `${visible.length} de ${lista.length} artigo(s)`
+            : `${lista.length} cadastrado(s) — por ordem de criação`
+        }
         action={
           <div className="flex items-center gap-2">
             {editLoading && 'Abrindo...'}
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar por título..."
+              className="w-44 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-sm text-white focus:border-[#D4AF37] focus:outline-none"
+            />
             <button onClick={() => setEditing(null)} className={btnGold}>
               + Novo artigo
             </button>
           </div>
         }
       />
+
+      {/* FILTROS */}
+      <div className="flex flex-col gap-3 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <fieldset className="flex items-center gap-3">
+          <legend className="sr-only">Publicação</legend>
+          Publicação
+          {STATUS_OPTIONS.map((option) => (
+            <label
+              key={option.value}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                statusFilter === option.value
+                  ? 'border-[#D4AF37] bg-[#D4AF37]/10 text-[#D4AF37]'
+                  : 'border-neutral-700 text-neutral-400 hover:border-[#D4AF37]/50'
+              }`}
+            >
+              <input
+                type="radio"
+                name="filter-article-status"
+                value={option.value}
+                checked={statusFilter === option.value}
+                onChange={() => setStatusFilter(option.value)}
+                className="h-3.5 w-3.5 accent-[#D4AF37]"
+              />
+              {option.label}
+            </label>
+          ))}
+        </fieldset>
+
+        {hasFilter && (
+          <button
+            type="button"
+            onClick={limparFiltros}
+            className="shrink-0 text-xs text-neutral-400 underline underline-offset-4 transition hover:text-[#D4AF37]"
+          >
+            Limpar filtros
+          </button>
+        )}
+      </div>
 
       {msg && <p className="text-xs text-green-400">{msg}</p>}
       <ErrorBox error={err || error} />
@@ -981,7 +1059,7 @@ export default function ArticlesSection() {
               </tr>
             </thead>
             <tbody>
-              {lista.map((a) => (
+              {visible.map((a) => (
                 <tr key={a.slug || a.id} className="border-b border-neutral-900 hover:bg-neutral-900/40">
                   <td className="py-3 pl-4 pr-3">
                     <div className="flex items-center gap-3">
@@ -1025,10 +1103,12 @@ export default function ArticlesSection() {
                   </td>
                 </tr>
               ))}
-              {lista.length === 0 && (
+              {visible.length === 0 && (
                 <tr>
                   <td colSpan={6} className="py-6 text-center text-neutral-500">
-                    Nenhum artigo cadastrado.
+                    {lista.length === 0
+                      ? 'Nenhum artigo cadastrado.'
+                      : 'Nenhum artigo encontrado com os filtros aplicados.'}
                   </td>
                 </tr>
               )}

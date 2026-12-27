@@ -106,6 +106,7 @@ class ArticleListSerializer(TranslatableSerializerMixin, serializers.ModelSerial
             "author_name",
             "is_published",
             "published_at",
+            "created_at",
             "is_featured",
             "reading_minutes",
             "tags",

@@ -108,7 +108,7 @@ class GiftViewSet(viewsets.ModelViewSet):
             inicio, fim = _filtro_de_campanha(agora)
             queryset = queryset.filter(is_active=True).filter(inicio, fim)
 
-        return queryset.order_by("-created_at")
+        return queryset.order_by("position", "-created_at")
 
     # ------------------------------- mídias ------------------------------- #
 

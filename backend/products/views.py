@@ -485,8 +485,7 @@ class SpecificationTemplateViewSet(viewsets.ModelViewSet):
         categoria = self.request.query_params.get("categoria", "").strip()
         if categoria:
             qs = qs.filter(category__slug=categoria)
-
-        return qs.order_by("position", "name")
+        return qs.order_by("name")
 
 
 # --------------------------------------------------------------------------- #

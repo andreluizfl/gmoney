@@ -26,6 +26,12 @@ const VAZIO = {
   domains: [],
 };
 
+const STATUS_OPTIONS = [
+  { value: 'ativo', label: 'Ativo' },
+  { value: 'inativo', label: 'Inativo' },
+  { value: 'todos', label: 'Ambos' },
+];
+
 /* Mensagem legível para o pop-up: inclui o status HTTP quando existir. */
 function mensagemDeErro(erro) {
   if (!erro) return '';
@@ -33,20 +39,12 @@ function mensagemDeErro(erro) {
   return erro.status ? `${base} (HTTP ${erro.status})` : base;
 }
 
-/* O protocolo é prefixo padrão: o usuário digita "www.amazon.com.br" e o
-   endereço vai para o banco como "https://www.amazon.com.br". */
-function comProtocolo(valor) {
-  const raw = String(valor || '').trim();
-  if (!raw) return '';
-  if (raw.includes('://')) return raw;
-  return `https://${raw.replace(/^\/+/, '')}`;
-}
-
 export default function StoresSection() {
   const { data, loading, error, reload } = useAsync(() => fetchStores(), []);
   const lojas = data || [];
 
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('todos');
   const [formAberto, setFormAberto] = useState(false);
   const [form, setForm] = useState(VAZIO);
   const [msg, setMsg] = useState('');
@@ -66,18 +64,33 @@ export default function StoresSection() {
     setTimeout(() => setMsg(''), 3000);
   }
 
+  /* Ordem alfabética pelo nome da loja (não há posição manual na lista). */
+  const ordenadas = useMemo(
+    () =>
+      [...lojas].sort((a, b) =>
+        String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR')
+      ),
+    [lojas]
+  );
+
   const filtradas = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const base = q
-      ? lojas.filter(
-          (s) =>
-            (s.name || '').toLowerCase().includes(q) ||
-            (s.slug || '').toLowerCase().includes(q) ||
-            (s.domains || []).some((d) => (d.domain || '').toLowerCase().includes(q))
-        )
-      : lojas;
-    return [...base].sort((a, b) => (a.position || 0) - (b.position || 0));
-  }, [lojas, search]);
+    let base = ordenadas;
+
+    if (statusFilter === 'ativo') base = base.filter((s) => s.is_active !== false);
+    if (statusFilter === 'inativo') base = base.filter((s) => s.is_active === false);
+
+    const termo = search.trim().toLowerCase();
+    if (termo) base = base.filter((s) => String(s.name || '').toLowerCase().includes(termo));
+
+    return base;
+  }, [ordenadas, statusFilter, search]);
+
+  const hasFilter = statusFilter !== 'todos' || Boolean(search.trim());
+
+  function limparFiltros() {
+    setSearch('');
+    setStatusFilter('todos');
+  }
 
   const logoPreview = useMemo(() => {
     if (form.logoArquivo) return URL.createObjectURL(form.logoArquivo);
@@ -188,7 +201,7 @@ export default function StoresSection() {
 
     const payload = {
       name: form.name.trim(),
-      website_url: comProtocolo(form.website_url),
+      website_url: form.website_url.trim(),
       url_pattern: form.url_pattern.trim(),
       auto_match_enabled: Boolean(form.auto_match_enabled),
       enforce_url_match: Boolean(form.enforce_url_match),
@@ -284,13 +297,17 @@ export default function StoresSection() {
     <section className="space-y-5">
       <SectionHeader
         title="Lojas de afiliado"
-        subtitle={`${lojas.length} loja(s) cadastrada(s)`}
+        subtitle={
+          hasFilter
+            ? `${filtradas.length} de ${lojas.length} loja(s)`
+            : `${lojas.length} loja(s) cadastrada(s) — em ordem alfabética`
+        }
         action={
           <div className="flex items-center gap-2">
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar loja ou domínio..."
+              placeholder="Buscar loja..."
               className={inputCls}
             />
             <button onClick={abrirNova} className={btnGold}>
@@ -299,6 +316,44 @@ export default function StoresSection() {
           </div>
         }
       />
+
+      {/* FILTROS */}
+      <div className="flex flex-col gap-3 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <fieldset className="flex items-center gap-3">
+          <legend className="sr-only">Status</legend>
+          Status
+          {STATUS_OPTIONS.map((option) => (
+            <label
+              key={option.value}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                statusFilter === option.value
+                  ? 'border-[#D4AF37] bg-[#D4AF37]/10 text-[#D4AF37]'
+                  : 'border-neutral-700 text-neutral-400 hover:border-[#D4AF37]/50'
+              }`}
+            >
+              <input
+                type="radio"
+                name="filter-store-status"
+                value={option.value}
+                checked={statusFilter === option.value}
+                onChange={() => setStatusFilter(option.value)}
+                className="h-3.5 w-3.5 accent-[#D4AF37]"
+              />
+              {option.label}
+            </label>
+          ))}
+        </fieldset>
+
+        {hasFilter && (
+          <button
+            type="button"
+            onClick={limparFiltros}
+            className="shrink-0 text-xs text-neutral-400 underline underline-offset-4 transition hover:text-[#D4AF37]"
+          >
+            Limpar filtros
+          </button>
+        )}
+      </div>
 
       {msg && <p className="text-xs text-green-400">{msg}</p>}
       <ErrorBox error={err} />
@@ -406,7 +461,7 @@ export default function StoresSection() {
                   <td colSpan={7} className="py-6 text-center text-neutral-500">
                     {lojas.length === 0
                       ? 'Nenhuma loja cadastrada. Comece com uma, como "Amazon".'
-                      : 'Nenhuma loja encontrada para a busca.'}
+                      : 'Nenhuma loja encontrada com os filtros aplicados.'}
                   </td>
                 </tr>
               )}
@@ -451,13 +506,11 @@ export default function StoresSection() {
                 className={inputCls}
                 value={form.website_url}
                 onChange={(e) => set('website_url', e.target.value)}
-                onBlur={(e) => set('website_url', comProtocolo(e.target.value))}
-                placeholder="www.amazon.com.br"
+                placeholder="https://www.amazon.com.br"
               />
               <p className="mt-1 text-[11px] text-neutral-600">
-                Pode digitar só o domínio: o protocolo (https://) é um prefixo padrão e é
-                completado automaticamente. O domínio do site é cadastrado automaticamente como
-                principal, se a lista abaixo estiver vazia.
+                O domínio do site é cadastrado automaticamente como principal, se a lista abaixo
+                estiver vazia.
               </p>
             </div>
 

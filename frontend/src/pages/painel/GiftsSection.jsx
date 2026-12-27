@@ -17,6 +17,14 @@ const MAX_VIDEO_MB = 50;
 const SEGUNDOS_MIN = 0.5;
 const SEGUNDOS_MAX = 60;
 
+const STATUS_OPTIONS = [
+  { value: 'todos', label: 'Todos' },
+  { value: 'Ativo', label: 'Ativo' },
+  { value: 'Inativo', label: 'Inativo' },
+  { value: 'Agendado', label: 'Agendado' },
+  { value: 'Expirado', label: 'Expirado' },
+];
+
 const porPosicao = (a, b) => (a.position || 0) - (b.position || 0) || (a.id || 0) - (b.id || 0);
 const chaveDe = (item) => (item.id !== undefined && item.id !== null ? item.id : item.key);
 
@@ -152,10 +160,10 @@ function MidiaCard({
         ) : preview ? (
           <img src={preview} alt="" className="h-full w-full object-cover" />
         ) : null}
-        <span className="absolute left-1 top-1 rounded bg-black/75 px-1 text-[10px] font-semibold text-[#D4AF37]">
+        <span className="absolute left-1 top-1 rounded bg-black/70 px-1.5 text-[10px] font-semibold text-white">
           {indice + 1}
         </span>
-        <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1 text-[10px] uppercase text-neutral-300">
+        <span className="absolute right-1 top-1 rounded bg-black/70 px-1.5 text-[10px] uppercase text-neutral-300">
           {item.kind}
         </span>
       </div>
@@ -793,10 +801,42 @@ export default function GiftsSection() {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteErr, setDeleteErr] = useState(null);
 
-  const lista = useMemo(
-    () => [...(data || [])].sort((a, b) => String(a.title).localeCompare(String(b.title), 'pt-BR')),
+  /* Filtros e ordenação da lista */
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('todos');
+  const [ordemBusy, setOrdemBusy] = useState(null);
+
+  /* A ordem é a `position`: o presente novo entra por último e o editor
+     reordena pelas setas ↑/↓. */
+  const ordenados = useMemo(
+    () =>
+      [...(data || [])].sort(
+        (a, b) =>
+          (a.position ?? 0) - (b.position ?? 0) ||
+          String(a.title).localeCompare(String(b.title), 'pt-BR')
+      ),
     [data]
   );
+
+  const lista = useMemo(() => {
+    let itens = ordenados;
+
+    if (statusFilter !== 'todos') {
+      itens = itens.filter((g) => giftSituacao(g) === statusFilter);
+    }
+
+    const termo = search.trim().toLowerCase();
+    if (termo) itens = itens.filter((g) => String(g.title || '').toLowerCase().includes(termo));
+
+    return itens;
+  }, [ordenados, statusFilter, search]);
+
+  const hasFilter = statusFilter !== 'todos' || Boolean(search.trim());
+
+  function limparFiltros() {
+    setSearch('');
+    setStatusFilter('todos');
+  }
 
   const pending = error && (error.status === 404 || error.status === 405);
 
@@ -841,10 +881,29 @@ export default function GiftsSection() {
       setDeleting(null);
       flash('Presente excluído.');
       reload();
-    } catch (e) {
-      setDeleteErr(e);
+    } catch (e2) {
+      setDeleteErr(e2);
     } finally {
       setDeleteBusy(false);
+    }
+  }
+
+  /* Troca a posição de dois presentes vizinhos: a ordem vale para o carrossel. */
+  async function mover(gift, direcao) {
+    const indice = ordenados.findIndex((g) => g.id === gift.id);
+    const alvo = ordenados[indice + direcao];
+    if (indice < 0 || !alvo) return;
+
+    setErr(null);
+    setOrdemBusy(gift.id);
+    try {
+      await updateGift(gift.slug, { position: indice + direcao });
+      await updateGift(alvo.slug, { position: indice });
+      reload();
+    } catch (e2) {
+      setErr(e2);
+    } finally {
+      setOrdemBusy(null);
     }
   }
 
@@ -852,13 +911,63 @@ export default function GiftsSection() {
     <section className="space-y-6">
       <SectionHeader
         title="Presentes"
-        subtitle="Os presentes ativos e dentro da janela de campanha aparecem no carrossel da Home e na página Presentes."
+        subtitle={
+          hasFilter
+            ? `${lista.length} de ${ordenados.length} presente(s)`
+            : 'Os presentes ativos e dentro da janela de campanha aparecem no carrossel da Home e na página Presentes.'
+        }
         action={
-          <button onClick={() => setAbrindo(null)} className={btnGold}>
-            + Novo presente
-          </button>
+          <div className="flex items-center gap-2">
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar presente..."
+              className="w-44 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-sm text-white focus:border-[#D4AF37] focus:outline-none"
+            />
+            <button onClick={() => setAbrindo(null)} className={btnGold}>
+              + Novo presente
+            </button>
+          </div>
         }
       />
+
+      {/* FILTROS */}
+      <div className="flex flex-col gap-3 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <fieldset className="flex flex-wrap items-center gap-3">
+          <legend className="sr-only">Situação</legend>
+          Situação
+          {STATUS_OPTIONS.map((option) => (
+            <label
+              key={option.value}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                statusFilter === option.value
+                  ? 'border-[#D4AF37] bg-[#D4AF37]/10 text-[#D4AF37]'
+                  : 'border-neutral-700 text-neutral-400 hover:border-[#D4AF37]/50'
+              }`}
+            >
+              <input
+                type="radio"
+                name="filter-gift-status"
+                value={option.value}
+                checked={statusFilter === option.value}
+                onChange={() => setStatusFilter(option.value)}
+                className="h-3.5 w-3.5 accent-[#D4AF37]"
+              />
+              {option.label}
+            </label>
+          ))}
+        </fieldset>
+
+        {hasFilter && (
+          <button
+            type="button"
+            onClick={limparFiltros}
+            className="shrink-0 text-xs text-neutral-400 underline underline-offset-4 transition hover:text-[#D4AF37]"
+          >
+            Limpar filtros
+          </button>
+        )}
+      </div>
 
       {msg && <p className="text-xs text-green-400">{msg}</p>}
       <ErrorBox error={err || error} />
@@ -874,6 +983,7 @@ export default function GiftsSection() {
                 <th className="py-2 pr-3">Mídias</th>
                 <th className="py-2 pr-3">Campanha</th>
                 <th className="py-2 pr-3">Status</th>
+                <th className="py-2 pr-3">Ordem</th>
                 <th className="py-2 pr-4 text-right">Ações</th>
               </tr>
             </thead>
@@ -883,6 +993,7 @@ export default function GiftsSection() {
                 const capa = midias[0];
                 const thumb = capa?.poster_url || (capa?.kind === 'video' ? '' : capa?.url || '');
                 const sit = giftSituacao(g);
+                const indice = ordenados.findIndex((x) => x.id === g.id);
                 return (
                   <tr key={g.id} className="border-b border-neutral-900 hover:bg-neutral-900/40">
                     <td className="py-3 pl-4 pr-3">
@@ -904,12 +1015,32 @@ export default function GiftsSection() {
                     <td className="py-3 pr-3 text-xs text-neutral-400">{janela(g)}</td>
                     <td className="py-3 pr-3">
                       <span
-                        className={`inline-block rounded-full border px-2 py-0.5 text-[11px] ${
-                          CORES_SITUACAO[sit] || CORES_SITUACAO.Inativo
+                        className={`rounded-full border px-2 py-0.5 text-[11px] ${
+                          CORES_SITUACAO[sit] || 'border-neutral-700 bg-neutral-900 text-neutral-400'
                         }`}
                       >
                         {sit}
                       </span>
+                    </td>
+                    <td className="whitespace-nowrap py-3 pr-3">
+                      <button
+                        type="button"
+                        onClick={() => mover(g, -1)}
+                        disabled={ordemBusy !== null || indice <= 0}
+                        title="Mover para cima (aparece antes no carrossel)"
+                        className="rounded border border-neutral-700 px-2 py-0.5 text-xs text-neutral-400 disabled:opacity-30"
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => mover(g, 1)}
+                        disabled={ordemBusy !== null || indice >= ordenados.length - 1}
+                        title="Mover para baixo (aparece depois no carrossel)"
+                        className="ml-1 rounded border border-neutral-700 px-2 py-0.5 text-xs text-neutral-400 disabled:opacity-30"
+                      >
+                        ↓
+                      </button>
                     </td>
                     <td className="whitespace-nowrap py-3 pr-4 text-right">
                       <button
@@ -930,8 +1061,10 @@ export default function GiftsSection() {
               })}
               {lista.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="py-6 text-center text-neutral-500">
-                    Nenhum presente cadastrado.
+                  <td colSpan={6} className="py-6 text-center text-neutral-500">
+                    {ordenados.length === 0
+                      ? 'Nenhum presente cadastrado.'
+                      : 'Nenhum presente encontrado com os filtros aplicados.'}
                   </td>
                 </tr>
               )}

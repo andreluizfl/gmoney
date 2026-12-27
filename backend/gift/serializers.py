@@ -241,6 +241,7 @@ class GiftReadSerializer(TranslatableSerializerMixin, serializers.ModelSerialize
             "offers",
             "price_from",
             "is_active",
+            "position",
             "starts_at",
             "ends_at",
         )
@@ -430,6 +431,7 @@ class GiftWriteSerializer(serializers.ModelSerializer):
             "cta_label",
             "link",
             "is_active",
+            "position",
             "starts_at",
             "ends_at",
             "product_slugs",
@@ -441,6 +443,7 @@ class GiftWriteSerializer(serializers.ModelSerializer):
             "cta_label": {"required": False, "allow_blank": True},
             "link": {"required": False, "allow_blank": True},
             "is_active": {"required": False},
+            "position": {"required": False},
             "starts_at": {"required": False, "allow_null": True},
             "ends_at": {"required": False, "allow_null": True},
         }

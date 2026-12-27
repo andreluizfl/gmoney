@@ -13,6 +13,12 @@ import {
   moveItem, useRowOrder, useGridNavigation, DragHandle, OrderArrows,
 } from './sortable';
 
+const STATUS_OPTIONS = [
+  { value: 'ativo', label: 'Ativo' },
+  { value: 'inativo', label: 'Inativo' },
+  { value: 'todos', label: 'Ambos' },
+];
+
 /* ------------------------------ form ------------------------------ */
 
 function TemplateForm({ template, categories, onCancel, onSaved }) {
@@ -20,7 +26,6 @@ function TemplateForm({ template, categories, onCancel, onSaved }) {
     name: template?.name || '',
     category: template?.category || '',
     description: template?.description || '',
-    position: template?.position ?? 0,
     is_active: template?.is_active !== false,
     items: (template?.items || []).map((item) => ({
       attribute: item.attribute || '',
@@ -120,7 +125,6 @@ function TemplateForm({ template, categories, onCancel, onSaved }) {
         name: form.name.trim(),
         category: form.category,
         description: form.description.trim(),
-        position: Number(form.position) || 0,
         is_active: Boolean(form.is_active),
         items,
       };
@@ -261,20 +265,8 @@ function TemplateForm({ template, categories, onCancel, onSaved }) {
       </FormSection>
 
       {/* 3. PUBLISHING */}
-      <FormSection title="Publicação" hint="Ordem na lista de combos e disponibilidade no painel.">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className={labelCls}>Posição</label>
-            <input
-              type="number"
-              className={inputCls}
-              value={form.position}
-              onChange={(event) => set('position', event.target.value)}
-            />
-          </div>
-        </div>
-
-        <label className="mt-4 flex items-center gap-2 text-sm text-neutral-300">
+      <FormSection title="Disponibilidade" hint="Controla se o combo aparece no painel de produtos.">
+        <label className="flex items-center gap-2 text-sm text-neutral-300">
           <input
             type="checkbox"
             checked={form.is_active}
@@ -309,7 +301,20 @@ export default function SpecTemplatesSection() {
   const [deleteError, setDeleteError] = useState(null);
   const [message, setMessage] = useState('');
 
-  const templates = useMemo(() => data || [], [data]);
+  /* Filtros da lista */
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('todos');
+
+  /* Ordem alfabética pelo nome do combo (não há mais posição manual). */
+  const templates = useMemo(
+    () =>
+      [...(data || [])].sort((a, b) =>
+        String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR')
+      ),
+    [data]
+  );
+
   const categories = useMemo(() => {
     const rows = catsData || [];
     const groups = new Set(rows.map((c) => c.parent).filter(Boolean));
@@ -317,6 +322,41 @@ export default function SpecTemplatesSection() {
       .filter((c) => (c.kind ? c.kind === 'produto' : Boolean(c.parent) && !groups.has(c.slug)))
       .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
   }, [catsData]);
+
+  /* Categorias que realmente têm combo cadastrado — evita filtro vazio. */
+  const categoryOptions = useMemo(() => {
+    const mapa = new Map();
+    templates.forEach((t) => {
+      if (t.category && !mapa.has(t.category)) {
+        mapa.set(t.category, t.category_name || t.category);
+      }
+    });
+    return [...mapa.entries()]
+      .map(([slug, nome]) => ({ slug, nome }))
+      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  }, [templates]);
+
+  const visible = useMemo(() => {
+    let list = templates;
+
+    if (categoryFilter) list = list.filter((t) => t.category === categoryFilter);
+    if (statusFilter === 'ativo') list = list.filter((t) => t.is_active !== false);
+    if (statusFilter === 'inativo') list = list.filter((t) => t.is_active === false);
+
+    const term = search.trim().toLowerCase();
+    if (term) list = list.filter((t) => String(t.name || '').toLowerCase().includes(term));
+
+    return list;
+  }, [templates, categoryFilter, statusFilter, search]);
+
+  const hasFilter =
+    Boolean(categoryFilter) || statusFilter !== 'todos' || Boolean(search.trim());
+
+  function clearFilters() {
+    setSearch('');
+    setCategoryFilter('');
+    setStatusFilter('todos');
+  }
 
   const pending = error && (error.status === 404 || error.status === 405);
 
@@ -368,13 +408,84 @@ export default function SpecTemplatesSection() {
     <section className="space-y-6">
       <SectionHeader
         title="Especificações"
-        subtitle="Combos de características técnicas por categoria — aplicáveis ao cadastrar um produto."
+        subtitle={
+          hasFilter
+            ? `${visible.length} de ${templates.length} combo(s)`
+            : `${templates.length} combo(s) — em ordem alfabética`
+        }
         action={
-          <button onClick={() => setOpenTemplate(null)} className={btnGold}>
-            + Novo combo
-          </button>
+          <div className="flex items-center gap-2">
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Buscar combo..."
+              className="w-44 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-sm text-white focus:border-[#D4AF37] focus:outline-none"
+            />
+            <button onClick={() => setOpenTemplate(null)} className={btnGold}>
+              + Novo combo
+            </button>
+          </div>
         }
       />
+
+      {/* FILTROS */}
+      <div className="flex flex-col gap-3 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2">
+            <label htmlFor="filter-spec-category" className="shrink-0 text-xs text-neutral-400">
+              Categoria
+            </label>
+            <select
+              id="filter-spec-category"
+              value={categoryFilter}
+              onChange={(event) => setCategoryFilter(event.target.value)}
+              className="w-56 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-sm text-white focus:border-[#D4AF37] focus:outline-none"
+            >
+              <option value="">Todas as categorias</option>
+              {categoryOptions.map((option) => (
+                <option key={option.slug} value={option.slug}>
+                  {option.nome}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <fieldset className="flex items-center gap-3">
+            <legend className="sr-only">Status</legend>
+            Status
+            {STATUS_OPTIONS.map((option) => (
+              <label
+                key={option.value}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                  statusFilter === option.value
+                    ? 'border-[#D4AF37] bg-[#D4AF37]/10 text-[#D4AF37]'
+                    : 'border-neutral-700 text-neutral-400 hover:border-[#D4AF37]/50'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="filter-spec-status"
+                  value={option.value}
+                  checked={statusFilter === option.value}
+                  onChange={() => setStatusFilter(option.value)}
+                  className="h-3.5 w-3.5 accent-[#D4AF37]"
+                />
+                {option.label}
+              </label>
+            ))}
+          </fieldset>
+        </div>
+
+        {hasFilter && (
+          <button
+            type="button"
+            onClick={clearFilters}
+            className="shrink-0 text-xs text-neutral-400 underline underline-offset-4 transition hover:text-[#D4AF37]"
+          >
+            Limpar filtros
+          </button>
+        )}
+      </div>
 
       {message && <p className="text-xs text-green-400">{message}</p>}
       <ErrorBox error={error} />
@@ -394,7 +505,7 @@ export default function SpecTemplatesSection() {
               </tr>
             </thead>
             <tbody>
-              {templates.map((template) => (
+              {visible.map((template) => (
                 <tr key={template.id} className="border-b border-neutral-900 hover:bg-neutral-900/40">
                   <td className="py-3 pl-4 pr-3">
                     <p className="font-medium text-neutral-100">{template.name}</p>
@@ -445,10 +556,12 @@ export default function SpecTemplatesSection() {
                   </td>
                 </tr>
               ))}
-              {templates.length === 0 && (
+              {visible.length === 0 && (
                 <tr>
                   <td colSpan={5} className="py-6 text-center text-neutral-500">
-                    Nenhum combo cadastrado. Crie um, como "Geladeira padrão".
+                    {templates.length === 0
+                      ? 'Nenhum combo cadastrado. Crie um, como "Geladeira padrão".'
+                      : 'Nenhum combo encontrado com os filtros aplicados.'}
                   </td>
                 </tr>
               )}

@@ -290,11 +290,11 @@ class SpecificationTemplate(TimeStampedModel):
         Category, on_delete=models.CASCADE, related_name="spec_templates"
     )
     description = models.CharField(max_length=300, blank=True)
-    position = models.PositiveSmallIntegerField(default=0)
     is_active = models.BooleanField(default=True)
 
     class Meta:
-        ordering = ("position", "name")
+        # Sem posição manual: o combo é listado por ordem alfabética do nome.
+        ordering = ("name",)
         constraints = [
             models.UniqueConstraint(
                 fields=["category", "name"], name="unique_spec_template_per_category"
@@ -309,7 +309,6 @@ class SpecificationTemplate(TimeStampedModel):
             raise ValidationError(
                 {"category": "Escolha uma categoria de produto (folha), não um segmento."}
             )
-
 
 class SpecificationTemplateItem(models.Model):
     template = models.ForeignKey(

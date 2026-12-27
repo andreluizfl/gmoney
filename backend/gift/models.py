@@ -40,13 +40,13 @@ class GiftPanel(TimeStampedModel):
     subtitle = models.CharField(max_length=240, blank=True)
     autoplay = models.BooleanField(default=True)
     autoplay_interval_ms = models.PositiveIntegerField(default=5000)
-    is_active = models.BooleanField(default=True)
     position = models.PositiveSmallIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
     starts_at = models.DateTimeField(null=True, blank=True)
     ends_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        ordering = ("position", "name")
+        ordering = ("position", "-created_at")
         constraints = [
             models.CheckConstraint(
                 condition=(
@@ -63,7 +63,11 @@ class GiftPanel(TimeStampedModel):
 
     def save(self, *args, **kwargs):
         if not self.slug:
-            self.slug = unique_slug(GiftPanel, self.name, fallback="presentes", max_length=140)
+            self.slug = unique_slug(Gift, self.title, fallback="presente", max_length=160)
+        # Presente novo entra no fim da lista — o editor reordena no painel.
+        if self._state.adding and not self.position:
+            ultimo = Gift.objects.aggregate(m=models.Max("position"))["m"]
+            self.position = (ultimo + 1) if ultimo is not None else 0
         super().save(*args, **kwargs)
 
     def is_live(self, now=None):
@@ -108,6 +112,7 @@ class Gift(TimeStampedModel):
     )
 
     is_active = models.BooleanField(default=True)
+    position = models.PositiveSmallIntegerField(default=0)
     starts_at = models.DateTimeField(null=True, blank=True)
     ends_at = models.DateTimeField(null=True, blank=True)
 
@@ -125,7 +130,8 @@ class Gift(TimeStampedModel):
     )
 
     class Meta:
-        ordering = ("-created_at",)
+        # Ordem controlada no painel; empate cai na data de criação.
+        ordering = ("position", "-created_at")
         constraints = [
             models.CheckConstraint(
                 condition=(
@@ -143,6 +149,10 @@ class Gift(TimeStampedModel):
     def save(self, *args, **kwargs):
         if not self.slug:
             self.slug = unique_slug(Gift, self.title, fallback="presente", max_length=160)
+        # Presente novo entra no fim da lista — o editor reordena no painel.
+        if self._state.adding and not self.position:
+            ultimo = Gift.objects.aggregate(m=models.Max("position"))["m"]
+            self.position = (ultimo + 1) if ultimo is not None else 0
         super().save(*args, **kwargs)
 
     def is_live(self, now=None):
