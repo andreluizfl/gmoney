@@ -1,23 +1,21 @@
 from django.conf import settings
-from django.core.cache import cache
 
-from markets.models import ALL_MARKETS, Market, MARKETS_CACHE_KEY
+from localization.services import catalog
 
 QUERY_PARAM = "market"
 GEO_HEADERS = ("HTTP_CF_IPCOUNTRY", "HTTP_X_COUNTRY_CODE", "HTTP_X_VERCEL_IP_COUNTRY")
 
+
 def active_codes():
-    codes = cache.get(MARKETS_CACHE_KEY)
-    if codes is None:
-        codes = list(Market.objects.filter(is_active=True).values_list("code", flat=True))
-        cache.set(MARKETS_CACHE_KEY, codes, 300)
-    return codes
+    """Códigos de região ativos, vindos do catálogo único."""
+    return list(catalog()["regions"].keys())
+
 
 class MarketMiddleware:
     """Resolve o mercado da requisição e expõe em request.market.
 
     Precedência: ?market= > X-Market > cookie > geo do proxy > região do
-    Accept-Language > settings.DEFAULT_MARKET.
+    Accept-Language > região padrão de SiteSettings.
 
     O valor "ALL" (Todos os países) é escolha explícita: zera request.market
     para que nenhum filtro de localidade seja aplicado. Precisa vencer
@@ -34,11 +32,11 @@ class MarketMiddleware:
         request.market_explicit = explicit
 
         response = self.get_response(request)
-        response["X-Market"] = chosen or ALL_MARKETS
+        response["X-Market"] = chosen or "ALL"
         if explicit:
             response.set_cookie(
                 settings.MARKET_COOKIE,
-                chosen or ALL_MARKETS,
+                chosen or "ALL",
                 max_age=60 * 60 * 24 * 365,
                 samesite="Lax",
             )
@@ -52,8 +50,6 @@ class MarketMiddleware:
         return None
 
     def _resolve(self, request, codes):
-        # 1) escolha explícita do usuário, na ordem de precedência.
-        #    O primeiro valor reconhecível decide — inclusive "ALL".
         escolhas = (
             request.GET.get(QUERY_PARAM),
             request.META.get("HTTP_X_MARKET"),
@@ -63,22 +59,18 @@ class MarketMiddleware:
             valor = (raw or "").strip().upper()
             if not valor:
                 continue
-            if valor == ALL_MARKETS:
+            if valor == "ALL":
                 return "", True
             if valor[:2] in codes:
                 return valor[:2], True
 
-        # Sem mercado ativo cadastrado não há o que resolver: deixa vazio para
-        # que nenhum filtro de localidade seja aplicado.
         if not codes:
             return "", False
 
-        # 2) geolocalização do proxy/CDN
         geo = self._first_valid([request.META.get(h) for h in GEO_HEADERS], codes)
         if geo:
             return geo, False
 
-        # 3) região do Accept-Language (ex.: pt-BR -> BR)
         accept = request.META.get("HTTP_ACCEPT_LANGUAGE", "")
         regions = []
         for part in accept.split(","):
@@ -89,4 +81,4 @@ class MarketMiddleware:
         if from_header:
             return from_header, False
 
-        return settings.DEFAULT_MARKET, False
+        return catalog()["default_region"], False

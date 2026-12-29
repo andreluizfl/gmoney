@@ -39,6 +39,31 @@ class SiteSettings(SingletonModel, TimeStampedModel):
     favicon = models.ImageField(upload_to="branding/", blank=True, null=True)
 
     # ------------------------------------------------------------------ #
+    # Idioma e região padrão do site
+    #
+    # Language e Region são as tabelas de verdade (localization). Aqui fica
+    # apenas qual delas o site usa como padrão. É o que resolve a ausência
+    # de tradução e de escolha do visitante.
+    # ------------------------------------------------------------------ #
+
+    default_language = models.ForeignKey(
+        "localization.Language",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+        help_text="Idioma padrão do site. Último fallback quando não há tradução.",
+    )
+    default_region = models.ForeignKey(
+        "localization.Region",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+        help_text="Região de comercialização padrão do site.",
+    )
+
+    # ------------------------------------------------------------------ #
     # Transparência do logo — configuração INDIVIDUAL por logo
     #
     # PNGs with an alpha channel already carry their own transparency and are

@@ -1,14 +1,12 @@
-from django.conf import settings
-
 from localization.services import resolve_locale, translations_for
 
 
 class TranslatableSerializerMixin:
     """Troca campos do serializer pelo texto traduzido do locale da requisição.
 
-    transparent_fields pode ser:
-      ("title", "excerpt")                          -> chave igual ao campo
-      {"nome": "name", "resumo": "summary"}         -> chave do serializer : campo original
+    translatable_fields pode ser:
+      ("title", "excerpt")                    -> chave igual ao campo
+      {"nome": "name", "resumo": "summary"}   -> chave do serializer : campo original
     """
 
     translatable_fields = ()
@@ -25,11 +23,9 @@ class TranslatableSerializerMixin:
         if not mapping or not hasattr(instance, "_meta"):
             return data
 
-        locale = resolve_locale(self.context.get("request"))
-        if not locale or locale == settings.LANGUAGE_CODE:
-            return data
-
-        found = translations_for(instance, mapping.values(), locale)
+        found = translations_for(
+            instance, mapping.values(), resolve_locale(self.context.get("request"))
+        )
         for key, source_field in mapping.items():
             text = found.get(source_field)
             if text and key in data:

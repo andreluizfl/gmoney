@@ -3,6 +3,7 @@ import re
 
 from rest_framework import serializers
 
+from localization.models import Language, Region
 from siteconfig.constants import HOMEPAGE_CATEGORIES
 from siteconfig.models import SiteSettings
 
@@ -51,6 +52,12 @@ class SiteSettingsSerializer(serializers.ModelSerializer):
     primary_logo = serializers.SerializerMethodField()
     secondary_logo = serializers.SerializerMethodField()
     favicon = serializers.SerializerMethodField()
+    default_language = serializers.CharField(
+        source="default_language_id", allow_null=True, read_only=True
+    )
+    default_region = serializers.CharField(
+        source="default_region_id", allow_null=True, read_only=True
+    )
 
     class Meta:
         model = SiteSettings
@@ -73,6 +80,8 @@ class SiteSettingsSerializer(serializers.ModelSerializer):
             "contact_phone",
             "contact_whatsapp",
             "contact_hours",
+            "default_language",
+            "default_region",
             "updated_at",
         )
 
@@ -95,6 +104,19 @@ class SiteSettingsSerializer(serializers.ModelSerializer):
 class SiteSettingsWriteSerializer(serializers.ModelSerializer):
     IMAGE_FIELDS = ("primary_logo", "secondary_logo", "favicon")
 
+    default_language = serializers.SlugRelatedField(
+        slug_field="code",
+        queryset=Language.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    default_region = serializers.SlugRelatedField(
+        slug_field="code",
+        queryset=Region.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+
     class Meta:
         model = SiteSettings
         fields = (
@@ -116,6 +138,8 @@ class SiteSettingsWriteSerializer(serializers.ModelSerializer):
             "contact_phone",
             "contact_whatsapp",
             "contact_hours",
+            "default_language",
+            "default_region",
         )
         extra_kwargs = {
             "site_name": {"required": False},
@@ -148,6 +172,20 @@ class SiteSettingsWriteSerializer(serializers.ModelSerializer):
         return super().to_internal_value(data)
 
     # ------------------------------------------------------------------ #
+    # Idioma e região padrão
+    # ------------------------------------------------------------------ #
+
+    def validate_default_language(self, value):
+        if value is not None and not value.is_active:
+            raise serializers.ValidationError("Escolha um idioma ativo.")
+        return value
+
+    def validate_default_region(self, value):
+        if value is not None and not value.is_active:
+            raise serializers.ValidationError("Escolha uma região ativa.")
+        return value
+
+    # ------------------------------------------------------------------ #
     # Logo transparency — validadores dos dois logos
     # ------------------------------------------------------------------ #
 
@@ -161,14 +199,15 @@ class SiteSettingsWriteSerializer(serializers.ModelSerializer):
         body = raw[1:]
         if len(body) == 3:
             body = "".join(char * 2 for char in body)
-        if len(body) != 6 or not re.fullmatch(r"[0-9A-Fa-f]{6}", body):
-            raise serializers.ValidationError(
-                "Informe a cor em hexadecimal, no formato #RRGGBB (ex.: #000000)."
-            )
+        if len(body) != 6 or any(char not in "0123456789abcdefABCDEF" for char in body):
+            raise serializers.ValidationError("Use uma cor hexadecimal, ex.: #1A2B3C.")
         return f"#{body.upper()}"
 
     def _clamp_percent(self, value, label):
-        number = int(value)
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            raise serializers.ValidationError(f"{label} deve ser um número de 0 a 100.")
         if number < 0 or number > 100:
             raise serializers.ValidationError(f"{label} deve ficar entre 0 e 100.")
         return number

@@ -22,31 +22,12 @@ def request_market(request):
 
 
 def ensure_market(code):
-    """Garante a linha Market do código e devolve a instância.
-
-    O código válido vem do registro de FLAGs (markets.flags), não da tabela:
-    assim o link de afiliado aceita "BR" mesmo com a tabela Market vazia — a
-    linha é criada na hora, com os metadados do registro. Sem migração e sem
-    depender de seed. Código fora do registro devolve None.
-    """
     from markets.models import Market
 
-    normalized = (code or "").strip().upper()
-    if not normalized or normalized not in MARKET_BITS:
+    normalized = (code or "").strip().upper()[:2]
+    if not normalized:
         return None
-
-    info = MARKET_INFO.get(normalized, {})
-    market, _created = Market.objects.get_or_create(
-        code=normalized,
-        defaults={
-            "name": info.get("name", normalized),
-            "currency": info.get("currency", normalized),
-            "default_locale": info.get("locale", ""),
-            "position": info.get("position", 0),
-            "is_active": True,
-        },
-    )
-    return market
+    return Market.objects.filter(code=normalized, is_active=True).first()
 
 
 def link_visible_in_market(link, market):

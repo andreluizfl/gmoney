@@ -9,7 +9,7 @@ from rest_framework.routers import DefaultRouter
 from articles.views import ArticleViewSet
 from audit.views import AuditLogViewSet
 from gift.views import GiftPanelViewSet, GiftViewSet
-from localization.views import LocaleView
+from localization.views import CatalogView, LanguageViewSet, LocaleView, RegionViewSet
 from markets.views import MarketViewSet
 from products.views import (
     CategoryViewSet,
@@ -36,12 +36,15 @@ router.register("gift-panels", GiftPanelViewSet, basename="gift-panels")
 router.register("gifts", GiftViewSet, basename="gifts")
 router.register("articles", ArticleViewSet, basename="articles")
 router.register("markets", MarketViewSet, basename="markets")
+router.register("languages", LanguageViewSet, basename="languages")
+router.register("regions", RegionViewSet, basename="regions")
 router.register("audit-logs", AuditLogViewSet, basename="audit-logs")
 
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/home/", HomepageView.as_view(), name="homepage"),
     path("api/locale/", LocaleView.as_view(), name="locale"),
+    path("api/catalog/", CatalogView.as_view(), name="catalog"),
     path("api/auth/login/", LoginView.as_view(), name="rest_login"),
     path("api/auth/logout/", LogoutView.as_view(), name="rest_logout"),
     path("api/auth/user/", UserDetailsView.as_view(), name="rest_user_details"),

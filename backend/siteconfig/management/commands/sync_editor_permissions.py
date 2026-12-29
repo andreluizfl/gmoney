@@ -22,6 +22,9 @@ EDITORIAL_MODELS = [
     ("articles", "articleblock"),
     ("articles", "articletag"),
     ("siteconfig", "sitesettings"),
+    ("localization", "language"),
+    ("localization", "region"),
+    ("localization", "translation"),
 ]
 
 ACTIONS = ("view", "add", "change", "delete")
