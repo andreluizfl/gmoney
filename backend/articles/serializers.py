@@ -18,7 +18,8 @@ class ArticleTagSerializer(serializers.ModelSerializer):
         fields = ("slug", "name")
 
 
-class ArticleBlockSerializer(serializers.ModelSerializer):
+class ArticleBlockSerializer(TranslatableSerializerMixin, serializers.ModelSerializer):
+    translatable_fields = ("text",)
     product = serializers.SerializerMethodField()
     gift = serializers.SerializerMethodField()
     image_url = serializers.SerializerMethodField()

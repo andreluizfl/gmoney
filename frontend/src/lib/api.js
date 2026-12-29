@@ -35,8 +35,10 @@ export function getLocale() {
   return localStorage.getItem(LOCALE_KEY) || 'pt-BR';
 }
 
+/* No country default in the code: the value is what the visitor chose (or
+   what the Markets section registered). Empty means "send no X-Market". */
 export function getMarket() {
-  return localStorage.getItem(MARKET_KEY) || 'BR';
+  return localStorage.getItem(MARKET_KEY) || '';
 }
 
 export function mediaUrl(name) {
@@ -74,8 +76,11 @@ export async function request(path, { method = 'GET', body, params, auth = true 
   const headers = {
     Accept: 'application/json',
     'Accept-Language': getLocale(),
-    'X-Market': getMarket(),
   };
+  /* The header only goes out when there is a market to declare; the backend
+     then resolves the region from its own default. */
+  const market = getMarket();
+  if (market) headers['X-Market'] = market;
   if (!isForm && body !== undefined) headers['Content-Type'] = 'application/json';
   if (auth && token) headers.Authorization = `Token ${token}`;
 

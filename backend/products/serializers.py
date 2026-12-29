@@ -6,6 +6,7 @@ from rest_framework.validators import UniqueValidator
 
 from core.utils import unique_slug
 from localization.mixins import TranslatableSerializerMixin
+from localization.services import resolve_region
 from markets.flags import MARKET_INFO
 from markets.models import Market
 from markets.services import (
@@ -25,6 +26,7 @@ from products.models import (
     SpecificationTemplate,
     SpecificationTemplateItem,
 )
+from products.specs import spec_payload
 from store.models import Store
 from store.services import resolve_store, store_accepts_url, store_has_url_rules
 
@@ -36,7 +38,6 @@ PRODUCT_IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
 MAX_PRODUCT_VIDEO_MB = 50
 PRODUCT_VIDEO_TYPES = ("video/mp4", "video/webm", "video/quicktime", "video/ogg")
 
-
 def _currency_of(market_code):
     return (
         Market.objects.filter(code=market_code)
@@ -44,7 +45,6 @@ def _currency_of(market_code):
         .first()
         or ""
     )
-
 
 def next_media_position(product) -> int:
     """Next free `position` taking images and videos into account together."""
@@ -55,7 +55,6 @@ def next_media_position(product) -> int:
     values = [pos for pos in last_positions if pos is not None]
     return 0 if not values else max(values) + 1
 
-
 def format_price(value):
     if value is None:
         return ""
@@ -65,7 +64,6 @@ def format_price(value):
         text = text[:-3]
     return f"R$ {text}"
 
-
 def clean_or_raise(instance, field):
     try:
         instance.full_clean()
@@ -73,13 +71,11 @@ def clean_or_raise(instance, field):
         payload = exc.message_dict if hasattr(exc, "message_dict") else exc.messages
         raise serializers.ValidationError({field: payload})
 
-
 def image_url_for(image_field, request):
     """Absolute URL for a stored file (or its path when there is no request)."""
     if not image_field:
         return None
     return request.build_absolute_uri(image_field.url) if request else image_field.url
-
 
 # --------------------------------------------------------------------------- #
 # Public read
@@ -136,7 +132,6 @@ class CategorySerializer(serializers.ModelSerializer):
             node = node.parent if node.parent_id else None
         return list(reversed(slugs))
 
-
 class CategoryTreeSerializer(serializers.ModelSerializer):
     nome = serializers.CharField(source="name")
     filhos = serializers.SerializerMethodField()
@@ -153,7 +148,6 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
             )
         return CategoryTreeSerializer(children, many=True, context=self.context).data
 
-
 class SegmentSerializer(serializers.ModelSerializer):
     nome = serializers.CharField(source="name")
     imagem = serializers.SerializerMethodField()
@@ -164,7 +158,6 @@ class SegmentSerializer(serializers.ModelSerializer):
 
     def get_imagem(self, obj):
         return obj.image.name if obj.image else None
-
 
 class ProductImageSerializer(serializers.ModelSerializer):
     """Product image in the API response (panel and site).
@@ -184,7 +177,6 @@ class ProductImageSerializer(serializers.ModelSerializer):
 
     def get_url(self, obj):
         return image_url_for(obj.image, self.context.get("request"))
-
 
 class ProductVideoSerializer(serializers.ModelSerializer):
     """Product video in the API response (panel and site)."""
@@ -206,8 +198,13 @@ class ProductVideoSerializer(serializers.ModelSerializer):
     def get_poster_url(self, obj):
         return image_url_for(obj.poster, self.context.get("request"))
 
-
-class ProductSerializer(serializers.ModelSerializer):
+class ProductSerializer(TranslatableSerializerMixin, serializers.ModelSerializer):
+    translatable_fields = {
+        "nome": "name",
+        "resumo": "summary",
+        "consideracoes": "editorial_notes",
+    }
+    
     nome = serializers.CharField(source="name")
     marca = serializers.CharField(source="brand")
     resumo = serializers.CharField(source="summary")
@@ -363,38 +360,25 @@ class ProductSerializer(serializers.ModelSerializer):
         return items
 
     def get_specs(self, obj):
-        """Characteristics in Key/Value form.
+        """Characteristics in Key/Value form, converted for the request country.
 
         `nome` and `chave` carry the characteristic name (free text or from the
         catalog); `attribute` is the catalog attribute id when the key came
         from the catalog, so the panel can recognise the suggestion when the
         product is reopened.
 
+        `valor` leaves already converted and formatted for the visitor country
+        (see products.specs.spec_payload). The number as typed stays in
+        `value_original` and the selector code in `unit` — it is what the panel
+        reopens in the form, so saving never overwrites the stored number with
+        the converted one.
+
         The value may be empty: the characteristic is still returned, so a row
         saved without a value does not vanish from the form on reopen.
         """
-        result = []
-
-        for spec in obj.specifications.all():
-            value = (spec.value_text or "").strip()
-            unit = (spec.attribute.unit or "").strip() if spec.attribute_id else ""
-
-            if not value and spec.value_number is not None:
-                value = str(spec.value_number)
-            numeric = bool(value) and value.replace(".", "").replace(",", "").isdigit()
-            if unit and numeric:
-                value = f"{value} {unit}"
-
-            result.append(
-                {
-                    "nome": spec.display_key,
-                    "chave": spec.display_key,
-                    "valor": value,
-                    "attribute": spec.attribute_id,
-                }
-            )
-
-        return result
+        request = self.context.get("request")
+        region = resolve_region(request) if request is not None else ""
+        return [spec_payload(spec, region) for spec in obj.specifications.all()]
 
     def get_links(self, obj):
         """Product offers.
@@ -421,7 +405,6 @@ class ProductSerializer(serializers.ModelSerializer):
             for link in obj.affiliate_links.all()
             if link.is_active and (can_edit or link.store.is_active)
         ]
-
 
 # --------------------------------------------------------------------------- #
 # Write: product media
@@ -458,7 +441,6 @@ class ProductImageUploadSerializer(serializers.ModelSerializer):
         return ProductImage.objects.create(
             product=product, position=position, **validated_data
         )
-
 
 class ProductVideoUploadSerializer(serializers.ModelSerializer):
     """POST /api/products/{id}/videos/ — multipart with `video` (poster optional)."""
@@ -506,7 +488,6 @@ class ProductVideoUploadSerializer(serializers.ModelSerializer):
         return ProductVideo.objects.create(
             product=product, position=position, **validated_data
         )
-
 
 # --------------------------------------------------------------------------- #
 # Write: categories
@@ -580,7 +561,6 @@ class CategoryWriteSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         return CategorySerializer(instance, context=self.context).data
 
-
 # --------------------------------------------------------------------------- #
 # Write: specifications (Key/Value) and links (nested in the product)
 # --------------------------------------------------------------------------- #
@@ -591,6 +571,11 @@ class SpecificationWriteSerializer(serializers.ModelSerializer):
     `key` accepts free text. When `attribute` is filled (key picked from the
     catalog), the backend stores the attribute name in `key` — so the displayed
     text does not depend on the attribute keeping the same name.
+
+    The value is a NUMBER only (or "55 x 70 x 180" for dimensions): the unit
+    comes separately in `unit`, the code picked in the selector. When `unit`
+    is empty the attribute unit is used. Any text that cannot be read as a
+    number is rejected on `value_text`, which is the field the panel flags.
     """
 
     attribute = serializers.PrimaryKeyRelatedField(
@@ -599,16 +584,24 @@ class SpecificationWriteSerializer(serializers.ModelSerializer):
         allow_null=True,
     )
     key = serializers.CharField(required=False, allow_blank=True, max_length=120)
+    unit = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=20
+    )
 
     class Meta:
         model = ProductSpecification
-        fields = ("attribute", "key", "value_text", "value_number", "position")
+        fields = ("attribute", "key", "value_text", "value_number", "unit", "position")
         extra_kwargs = {
             "value_text": {"required": False, "allow_blank": True},
+            "value_number": {"required": False, "allow_null": True},
             "position": {"required": False},
         }
 
     def validate(self, attrs):
+        from decimal import Decimal
+
+        from localization.units import SpecValueError, normalize_unit, parse_values
+
         attribute = attrs.get("attribute", getattr(self.instance, "attribute", None))
         key = (attrs.get("key") or "").strip()
 
@@ -621,11 +614,46 @@ class SpecificationWriteSerializer(serializers.ModelSerializer):
                 {"key": "Informe o nome da característica."}
             )
 
+        # --- unit picked in the selector ---------------------------------- #
+        raw_unit = attrs.get("unit", getattr(self.instance, "unit", ""))
+        raw_unit = (raw_unit or "").strip()
+        if raw_unit:
+            code = normalize_unit(raw_unit)
+            if code is None:
+                raise serializers.ValidationError(
+                    {"unit": f'Unidade desconhecida: "{raw_unit}".'}
+                )
+            attrs["unit"] = code
+        else:
+            attrs["unit"] = ""
+
+        # --- value: number (or "a x b x c") when a unit is in play -------- #
+        effective = attrs["unit"] or (
+            (normalize_unit(attribute.unit) or "") if attribute is not None else ""
+        )
+        value_text = attrs.get("value_text", getattr(self.instance, "value_text", ""))
+        value_text = (value_text or "").strip()
+
+        if effective and value_text:
+            try:
+                numbers = parse_values(value_text)
+            except SpecValueError as exc:
+                raise serializers.ValidationError({"value_text": str(exc)})
+            attrs["value_number"] = (
+                Decimal(str(numbers[0])).quantize(Decimal("0.001"))
+                if len(numbers) == 1
+                else None
+            )
+
         return attrs
 
-
 class SpecificationTemplateItemSerializer(serializers.ModelSerializer):
-    """Combo item on read: `nome` is the resolved key."""
+    """Combo item on read: `nome` is the resolved key.
+
+    The combo stores keys and a suggested value only; the unit shown here is
+    the one suggested by the catalog attribute (`unidade`), never a value of
+    the combo itself.
+    """
 
     nome = serializers.CharField(source="display_key", read_only=True)
     unidade = serializers.SerializerMethodField()
@@ -645,11 +673,14 @@ class SpecificationTemplateItemSerializer(serializers.ModelSerializer):
         )
 
     def get_unidade(self, obj):
-        return (obj.attribute.unit or "") if obj.attribute_id else ""
+        from localization.units import normalize_unit
+
+        if not obj.attribute_id:
+            return ""
+        return normalize_unit(obj.attribute.unit) or ""
 
     def get_value_type(self, obj):
         return obj.attribute.value_type if obj.attribute_id else "text"
-
 
 class SpecificationTemplateItemWriteSerializer(serializers.ModelSerializer):
     attribute = serializers.PrimaryKeyRelatedField(
@@ -682,7 +713,6 @@ class SpecificationTemplateItemWriteSerializer(serializers.ModelSerializer):
 
         return attrs
 
-
 class SpecificationTemplateSerializer(serializers.ModelSerializer):
     category = serializers.SlugRelatedField(slug_field="slug", read_only=True)
     category_name = serializers.CharField(source="category.name", read_only=True)
@@ -700,7 +730,6 @@ class SpecificationTemplateSerializer(serializers.ModelSerializer):
             "is_active",
             "items",
         )
-
 
 class SpecificationTemplateWriteSerializer(serializers.ModelSerializer):
     category = serializers.SlugRelatedField(
@@ -772,7 +801,6 @@ class SpecificationTemplateWriteSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         return SpecificationTemplateSerializer(instance, context=self.context).data
-
 
 class AffiliateLinkWriteSerializer(serializers.ModelSerializer):
     """Oferta de um produto numa loja.
@@ -864,7 +892,6 @@ class AffiliateLinkWriteSerializer(serializers.ModelSerializer):
             )
         return attrs
 
-
 # --------------------------------------------------------------------------- #
 # Write: specification attributes (catalog of keys)
 # --------------------------------------------------------------------------- #
@@ -886,6 +913,25 @@ class SpecificationAttributeSerializer(serializers.ModelSerializer):
             "position": {"required": False},
         }
 
+    def validate_unit(self, value):
+        """Stores the canonical unit code ("litro" -> "liter", "cm" -> "centimeter")."""
+        from localization.units import normalize_unit
+
+        raw = (value or "").strip()
+        if not raw:
+            return ""
+        code = normalize_unit(raw)
+        if code is None:
+            raise serializers.ValidationError(f'Unidade desconhecida: "{raw}".')
+        return code
+
+    def to_representation(self, instance):
+        from localization.units import normalize_unit
+
+        data = super().to_representation(instance)
+        data["unit"] = normalize_unit(instance.unit) or instance.unit or ""
+        return data
+
     def validate(self, attrs):
         name = attrs.get("name", getattr(self.instance, "name", None))
         category = attrs.get("category", getattr(self.instance, "category", None))
@@ -903,7 +949,6 @@ class SpecificationAttributeSerializer(serializers.ModelSerializer):
             )
 
         return attrs
-
 
 # --------------------------------------------------------------------------- #
 # Write: product

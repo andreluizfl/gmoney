@@ -14,13 +14,11 @@ const NOTICE_KEY = 'gmoney.market.notice';
    entende que nenhum filtro de localidade deve ser aplicado. */
 export const ALL_MARKETS = 'ALL';
 
-export const FALLBACK_MARKETS = [
-  { code: 'BR', name: 'Brasil', currency: 'BRL' },
-  { code: 'US', name: 'Estados Unidos', currency: 'USD' },
-  { code: 'AR', name: 'Argentina', currency: 'ARS' },
-  { code: 'MX', name: 'México', currency: 'MXN' },
-  { code: 'ES', name: 'Espanha', currency: 'EUR' },
-];
+/* Lista vazia de propósito: não existe país padrão no código. Quem manda é o
+   que o gestor cadastrou na seção Mercados (Region), lido em /api/catalog/.
+   O export permanece porque lib/store.js o importa — se algum consumidor
+   antigo cair aqui, recebe lista vazia em vez de quebrar o bundle. */
+export const FALLBACK_MARKETS = [];
 
 /* Opção "Todos os países" do seletor do topo. */
 export const ALL_MARKETS_OPTION = {
@@ -56,68 +54,68 @@ function readSaved() {
   }
 }
 
-/* Resolve a região UMA vez e fixa o resultado no storage.
-   A partir daí toda recarga lê o valor salvo e a autodetecção não roda mais. */
+/*
+ * Resolve a região UMA vez e fixa o resultado no storage. A lista de códigos
+ * vem do que o painel cadastrou (Region) — não existe país padrão no código.
+ * Sem nenhum mercado cadastrado, o valor fica vazio e nenhum header é enviado.
+ */
 function resolveMarket(codes = []) {
+  if (!codes.length) return { market: '', unavailable: false, country: null };
+
   const { code: saved, notice } = readSaved();
 
-  /* 1. Já existe valor salvo (escolha manual ou autodetecção do 1º acesso):
-        prevalece sobre qualquer detecção. */
   if (saved) {
     if (saved === ALL_MARKETS) return { market: saved, unavailable: notice, country: null };
-    if (!codes.length || codes.includes(saved)) {
-      return { market: saved, unavailable: false, country: null };
-    }
+    if (codes.includes(saved)) return { market: saved, unavailable: false, country: null };
   }
 
-  /* 2. Primeiro acesso (ou valor salvo que não existe mais na lista):
-        autodetecta pelo país de origem e FIXA. */
   const country = detectCountryCode();
-
   if (country && codes.includes(country)) {
     persist(country, false);
     return { market: country, unavailable: false, country };
   }
   if (country) {
-    /* País fora das regiões de comercialização -> "Todos os países" + aviso. */
     persist(ALL_MARKETS, true);
     return { market: ALL_MARKETS, unavailable: true, country };
   }
 
-  const fallback = codes[0] || 'BR';
-  persist(fallback, false);
-  return { market: fallback, unavailable: false, country: null };
+  const first = codes[0];
+  persist(first, false);
+  return { market: first, unavailable: false, country: null };
 }
 
 const MarketContext = createContext(null);
 
 export function MarketProvider({ children }) {
-  const [markets, setMarkets] = useState(FALLBACK_MARKETS);
-  const [market, setMarketState] = useState('BR');
+  const [markets, setMarkets] = useState([]);
+  const [market, setMarketState] = useState('');
   const [unavailable, setUnavailable] = useState(false);
   const [country, setCountry] = useState(null);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    request('/markets/', { auth: false })
-      .then((list) => {
+    request('/catalog/', { auth: false })
+      .then((data) => {
         if (!alive) return;
-        const mapped =
-          Array.isArray(list) && list.length
-            ? list.map((m) => ({ code: m.code, name: m.name, currency: m.currency }))
-            : FALLBACK_MARKETS;
-        setMarkets(mapped);
-        const resolved = resolveMarket(mapped.map((m) => m.code));
+        const regions = (data?.regions || []).map((region) => ({
+          code: region.code,
+          name: region.name,
+          currency: region.currency || '',
+        }));
+        setMarkets(regions);
+        const resolved = resolveMarket(regions.map((region) => region.code));
         setMarketState(resolved.market);
         setUnavailable(resolved.unavailable);
         setCountry(resolved.country);
       })
       .catch(() => {
         if (!alive) return;
-        const resolved = resolveMarket(FALLBACK_MARKETS.map((m) => m.code));
-        setMarketState(resolved.market);
-        setUnavailable(resolved.unavailable);
-        setCountry(resolved.country);
+        setMarkets([]);
+        setMarketState('');
+      })
+      .finally(() => {
+        if (alive) setReady(true);
       });
     return () => {
       alive = false;
@@ -133,19 +131,22 @@ export function MarketProvider({ children }) {
 
   const value = useMemo(() => {
     const isAll = market === ALL_MARKETS;
-    const current = isAll ? null : markets.find((m) => m.code === market) || markets[0];
+    const current = isAll
+      ? null
+      : markets.find((item) => item.code === market) || markets[0] || null;
     return {
-      market: isAll ? ALL_MARKETS : current?.code || 'BR',
+      market: isAll ? ALL_MARKETS : current?.code || '',
       isAll,
-      currency: current?.currency || 'BRL',
-      markets: markets.map((m) => ({ ...m, flag: flagOf(m.code) })),
+      ready,
+      currency: current?.currency || '',
+      markets: markets.map((item) => ({ ...item, flag: flagOf(item.code) })),
       allOption: { ...ALL_MARKETS_OPTION, flag: flagOf(ALL_MARKETS) },
       setMarket,
-      flag: isAll ? flagOf(ALL_MARKETS) : flagOf(current?.code || 'BR'),
+      flag: isAll ? flagOf(ALL_MARKETS) : flagOf(current?.code || ''),
       country,
       marketUnavailable: unavailable,
     };
-  }, [markets, market, setMarket, country, unavailable]);
+  }, [markets, market, setMarket, country, unavailable, ready]);
 
   return <MarketContext.Provider value={value}>{children}</MarketContext.Provider>;
 }

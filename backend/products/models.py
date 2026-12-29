@@ -85,7 +85,6 @@ class Category(TimeStampedModel):
         if errors:
             raise ValidationError(errors)
 
-
 class Product(TimeStampedModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=200)
@@ -166,7 +165,6 @@ class Product(TimeStampedModel):
             Product.objects.filter(pk=self.pk).update(markets_mask=mask)
         return mask
 
-
 class ProductImage(models.Model):
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="images")
     image = models.ImageField(upload_to="products/%Y/%m/")
@@ -180,7 +178,6 @@ class ProductImage(models.Model):
     def is_main(self) -> bool:
         return self.position == 0
 
-
 @receiver(post_delete, sender=ProductImage)
 def _delete_product_image_file(sender, instance, **kwargs):
     """Remove the stored file when the product image row is deleted."""
@@ -189,7 +186,6 @@ def _delete_product_image_file(sender, instance, **kwargs):
             instance.image.storage.delete(instance.image.name)
         except Exception:  # noqa: BLE001 — a missing file must not break the delete
             pass
-
 
 class ProductVideo(models.Model):
     """Product video (MP4, WebM or MOV).
@@ -213,7 +209,6 @@ class ProductVideo(models.Model):
     def __str__(self):
         return f"{self.product}: vídeo {self.pk}"
 
-
 @receiver(post_delete, sender=ProductVideo)
 def _delete_product_video_files(sender, instance, **kwargs):
     """Remove video and poster files from storage when the row is deleted."""
@@ -224,7 +219,6 @@ def _delete_product_video_files(sender, instance, **kwargs):
                 stored.storage.delete(stored.name)
             except Exception:  # noqa: BLE001 — a missing file must not break the delete
                 pass
-
 
 class SpecificationAttribute(TimeStampedModel):
     """Catalog key for specifications (suggestion for the Key field)."""
@@ -255,7 +249,6 @@ class SpecificationAttribute(TimeStampedModel):
     def __str__(self):
         return f"{self.name} ({self.unit})" if self.unit else self.name
 
-
 class ProductSpecification(models.Model):
     """Product characteristic in Key/Value form.
 
@@ -263,6 +256,9 @@ class ProductSpecification(models.Model):
     the user may type a key that does not exist in the catalog. When the key
     comes from the catalog (`attribute`), `key` receives the attribute name on
     save, so renaming the attribute later does not corrupt existing products.
+
+    `unit` is the unit picked in the selector for this value. When it is empty
+    the display falls back to the catalog attribute unit.
     """
 
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="specifications")
@@ -284,6 +280,14 @@ class ProductSpecification(models.Model):
     )
     value_text = models.CharField(max_length=255, blank=True)
     value_number = models.DecimalField(max_digits=10, decimal_places=3, null=True, blank=True)
+    unit = models.CharField(
+        max_length=20,
+        blank=True,
+        help_text=(
+            "Unidade escolhida no seletor (cm, L, kg, °C, BRL...). "
+            "Vazio = usa a unidade do atributo do catálogo."
+        ),
+    )
     position = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
@@ -321,7 +325,6 @@ class ProductSpecification(models.Model):
         if self.attribute_id and self.attribute:
             self.key = self.attribute.name
         super().save(*args, **kwargs)
-
 
 class SpecificationTemplate(TimeStampedModel):
     """Reusable specification combo for a product category."""
@@ -394,7 +397,6 @@ class SpecificationTemplateItem(models.Model):
         if self.attribute_id and self.attribute:
             self.key = self.attribute.name
         super().save(*args, **kwargs)
-
 
 class AffiliateLink(TimeStampedModel):
     """A product offer in a store, restricted to one country."""
@@ -478,7 +480,6 @@ class AffiliateLink(TimeStampedModel):
             return format_money(self.price_amount, self.currency)
         return self.product.reference_price
 
-
 class AffiliateLinkClick(models.Model):
     """One click on an affiliate link (history for the daily series)."""
 
@@ -500,7 +501,6 @@ class AffiliateLinkClick(models.Model):
 
     def __str__(self):
         return f"{self.link_id} @ {self.created_at:%d/%m/%Y %H:%M}"
-
 
 class ProductView(models.Model):
     """One visit to a product page.
@@ -529,8 +529,6 @@ class ProductView(models.Model):
 
     def __str__(self):
         return f"{self.product_id} @ {self.created_at:%d/%m/%Y %H:%M}"
-        
-        
 
 # --------------------------------------------------------------------------- #
 # FLAG de mercados: mantida em dia pelos links de afiliado
@@ -544,7 +542,6 @@ def recalculate_product_mask(product_id):
     if product is not None:
         product.recalculate_markets_mask()
 
-
 def recalculate_masks_for_store(store):
     """Recalcula a FLAG dos produtos que têm link na loja."""
     ids = (
@@ -555,11 +552,9 @@ def recalculate_masks_for_store(store):
     for product_id in ids:
         recalculate_product_mask(product_id)
 
-
 @receiver(post_save, sender=AffiliateLink)
 def _affiliate_link_saved(sender, instance, **kwargs):
     recalculate_product_mask(instance.product_id)
-
 
 @receiver(post_delete, sender=AffiliateLink)
 def _affiliate_link_deleted(sender, instance, **kwargs):

@@ -1,5 +1,4 @@
 import { request, mediaUrl, getToken, setToken, clearToken } from './api';
-import { FALLBACK_MARKETS } from './market';
 
 /* --------------------------- Segments and categories --------------------------- */
 
@@ -103,34 +102,24 @@ export async function fetchPublicStores() {
   }
 }
 
-/* Markets (countries). Single source shared with the site's top selector
-   (market.jsx): the panel uses the same list in the product modal. When the
-   database has no markets yet (/api/markets/ returns []), it falls back to the
-   reserve list the site already shows — so panel and top bar display the same
-   countries. */
+/* Mercados do painel: a mesma fonte do seletor do topo (/api/catalog/),
+   alimentada pela seção Mercados. Sem mercados cadastrados, lista vazia. */
 export async function fetchMarkets() {
-  let list = [];
   try {
-    list = (await request('/markets/', { auth: false })) || [];
+    const data = await request('/catalog/', { auth: false });
+    return (data?.regions || [])
+      .map((region) => ({
+        code: region.code,
+        name: region.name,
+        currency: region.currency || '',
+        is_active: true,
+        position: 0,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   } catch (err) {
-    if (err.status !== 404) throw err;
+    if (err.status === 404) return [];
+    throw err;
   }
-
-  if (list.length) {
-    return list.map((m) => ({
-      code: m.code,
-      name: m.name,
-      currency: m.currency || '',
-      is_active: m.is_active !== false,
-      position: m.position || 0,
-    }));
-  }
-
-  return FALLBACK_MARKETS.map((m, index) => ({
-    ...m,
-    is_active: true,
-    position: index + 1,
-  }));
 }
 
 /* Catalog of specification keys (suggestions for the Key field). */
@@ -393,6 +382,7 @@ export function productToPayload(form, attributes) {
         const item = {
           attribute: s.attribute || null,
           key: String(s.chave).trim(),
+          unit: s.unidade || '',
           value_text: text,
           position: index,
         };

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   LayoutDashboard, Package, Gift, FolderTree, Store, FileText, Activity,
-  Settings, ShieldCheck, ExternalLink, LogOut, ListChecks,
+  Settings, ShieldCheck, ExternalLink, LogOut, ListChecks, Globe,
 } from 'lucide-react';
 import Head from '../../components/Head';
 import { UNAUTHORIZED_EVENT } from '../../lib/api';
@@ -15,6 +15,7 @@ import CategoriesSection from './CategoriesSection';
 import StoresSection from './StoresSection';
 import ArticlesSection from './ArticlesSection';
 import SpecTemplatesSection from './SpecTemplatesSection';
+import MarketsSection from './MarketsSection';
 import SystemSection from './SystemSection';
 import SettingsSection from './SettingsSection';
 
@@ -27,6 +28,7 @@ const SECTIONS = [
   { id: 'categorias', label: 'Categorias', icon: FolderTree },
   { id: 'lojas', label: 'Lojas de afiliado', icon: Store },
   { id: 'artigos', label: 'Artigos', icon: FileText },
+  { id: 'mercados', label: 'Mercados', icon: Globe },
   { id: 'configuracoes', label: 'Configurações', icon: Settings },
   { id: 'status', label: 'Status do Sistema', icon: Activity },
 ];
@@ -154,7 +156,7 @@ export default function PanelPage() {
 
       <header className="sticky top-0 z-40 flex items-center justify-between border-b border-neutral-800 bg-neutral-900 px-4 py-3 sm:px-6">
         <div className="flex items-center gap-2">
-          <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#D4AF37] text-sm font-black text-black">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#D4AF37] text-sm font-bold text-black">
             G
           </span>
           <div className="leading-tight">
@@ -165,7 +167,7 @@ export default function PanelPage() {
 
         <div className="flex items-center gap-3">
           {user?.username && (
-            <span className="hidden text-xs text-neutral-500 sm:inline lg:hidden">
+            <span className="hidden rounded-lg border border-neutral-800 bg-neutral-950 px-2 py-1 text-xs text-neutral-400 sm:inline">
               {user.username}
             </span>
           )}
@@ -188,7 +190,7 @@ export default function PanelPage() {
           <div className="rounded-xl border border-neutral-800 bg-neutral-900/60 p-3">
             {/* Usuário */}
             <div className="mb-3 hidden items-center gap-3 border-b border-neutral-800 px-2 pb-3 lg:flex">
-              <span className="grid h-9 w-9 place-items-center rounded-full border border-[#D4AF37]/40 bg-neutral-950 text-xs font-bold text-[#D4AF37]">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-neutral-700 bg-neutral-800 text-xs font-semibold text-[#D4AF37]">
                 {iniciais}
               </span>
               <div className="min-w-0">
@@ -233,12 +235,12 @@ export default function PanelPage() {
                 className="flex items-start gap-2 rounded-lg border border-[#D4AF37]/30 bg-[#D4AF37]/5 px-3 py-2.5 text-sm text-[#D4AF37] transition hover:border-[#D4AF37] hover:bg-[#D4AF37]/10"
               >
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.9} />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5 font-semibold">
+                <span className="flex min-w-0 flex-col leading-tight">
+                  <span className="flex items-center gap-1 font-medium">
                     Admin do Sistema
                     <ExternalLink className="h-3 w-3" />
                   </span>
-                  <span className="mt-0.5 block text-[10px] uppercase tracking-wider text-neutral-500">
+                  <span className="text-[10px] uppercase tracking-wider text-[#D4AF37]/70">
                     Django admin · nova aba
                   </span>
                 </span>
@@ -256,6 +258,7 @@ export default function PanelPage() {
           {section === 'categorias' && <CategoriesSection />}
           {section === 'lojas' && <StoresSection />}
           {section === 'artigos' && <ArticlesSection />}
+          {section === 'mercados' && <MarketsSection />}
           {section === 'configuracoes' && <SettingsSection />}
           {section === 'status' && <SystemSection />}
         </main>

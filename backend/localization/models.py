@@ -1,8 +1,10 @@
 from django.contrib.contenttypes.models import ContentType
+from django.core.cache import cache
 from django.db import models
+from django.db.models.signals import post_delete, post_save
+from django.dispatch import receiver
 
 from core.models import TimeStampedModel
-
 
 class Language(models.Model):
     """Idioma. Tabela de verdade: todo texto traduzível do site deriva daqui.
@@ -47,13 +49,21 @@ class Language(models.Model):
             self.fallback = None
         super().save(*args, **kwargs)
 
-
 class Region(models.Model):
     """Região de comercialização. Tabela de verdade de país/mercado.
 
     Guarda o que é comercial (moeda, idioma padrão, fuso, documento fiscal) e
     é a única fonte de país do sistema. markets.Market é um proxy desta tabela.
+
+    `measurement_system` e `units` são o override do painel sobre o CLDR: o
+    formulário abre com os padrões do país e o gestor pode alterar antes de
+    salvar. Vazio = o CLDR decide (ver localization.units.registry).
     """
+
+    class MeasurementSystem(models.TextChoices):
+        METRIC = "metric", "Métrico"
+        US = "US", "EUA (imperial)"
+        UK = "UK", "Reino Unido (imperial)"
 
     code = models.CharField(
         max_length=2, primary_key=True, help_text="ISO 3166-1 alpha-2 (BR, US, AR)."
@@ -74,6 +84,20 @@ class Region(models.Model):
         max_length=10,
         blank=True,
         help_text="Derivado em save(): idioma-região em minúsculas (pt-br).",
+    )
+    measurement_system = models.CharField(
+        max_length=8,
+        blank=True,
+        choices=MeasurementSystem.choices,
+        help_text="Sistema de medida do país. Vazio = derivado do país (CLDR).",
+    )
+    units = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=(
+            'Unidade usual por grandeza: {"length": "centimeter", "mass": "kilogram", ...}. '
+            "Vazio = padrão do país."
+        ),
     )
     timezone = models.CharField(max_length=64, blank=True)
     phone_prefix = models.CharField(max_length=8, blank=True)
@@ -102,6 +126,17 @@ class Region(models.Model):
             kwargs["update_fields"] = set(update_fields) | {"code", "currency", "default_locale"}
         super().save(*args, **kwargs)
 
+@receiver(post_save, sender=Region)
+@receiver(post_delete, sender=Region)
+def _invalidate_region_caches(sender, instance, **kwargs):
+    """Mercado mudou no painel: catálogo público e overrides do motor caem."""
+    cache.delete("localization:region-overrides")
+    try:
+        from localization.services import invalidate
+
+        invalidate()
+    except Exception:  # noqa: BLE001 — cache fora do ar não pode quebrar o save
+        pass
 
 class Translation(TimeStampedModel):
     """Uma linha por (objeto, campo, idioma).

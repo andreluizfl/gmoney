@@ -1,86 +1,130 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import ptBR from '../locales/pt-BR.json';
-import en from '../locales/en.json';
-import es from '../locales/es.json';
-import { detectCountryCode, localeForCountry } from './geo';
+import { request } from './api';
+import { NATIVE_LANGUAGE_BY_COUNTRY, detectCountryCode } from './geo';
+import { dictionaryFor, dictionaryLocales } from './uiDictionaries';
 
-const LOCALES = [
-  { code: 'pt-BR', label: 'Português', flag: '🇧🇷' },
-  { code: 'en', label: 'English', flag: '🇺🇸' },
-  { code: 'es', label: 'Español', flag: '🇪🇸' },
-];
-
-const MESSAGES = { 'pt-BR': ptBR, en, es };
 const STORAGE_KEY = 'gmoney.locale';
+const FALLBACK_CODE = 'pt';
 
-function detectLocale() {
-  /* 1. Escolha já gravada (manual ou autodetecção do 1º acesso): prevalece. */
-  if (typeof localStorage !== 'undefined') {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved && MESSAGES[saved]) return saved;
-  }
+/* Cosmetic flag per language; the language list itself comes from the panel. */
+const FLAGS = { pt: '🇧🇷', en: '🇺🇸', es: '🇪🇸' };
 
-  /* 2. Primeiro acesso: idioma pelo país de origem (regra a — país com idioma
-        nativo fora das opções disponíveis -> inglês). */
-  let resolved = null;
-  const country = detectCountryCode();
-  if (country) resolved = localeForCountry(country);
-
-  /* 3. Sem país identificável: idioma do navegador. */
-  if (!resolved) {
-    const langs =
-      typeof navigator !== 'undefined' && navigator.languages?.length
-        ? navigator.languages
-        : [typeof navigator !== 'undefined' ? navigator.language : ''];
-
-    for (const raw of langs) {
-      const tag = String(raw || '').toLowerCase();
-      if (tag.startsWith('pt')) { resolved = 'pt-BR'; break; }
-      if (tag.startsWith('es')) { resolved = 'es'; break; }
-      if (tag.startsWith('en')) { resolved = 'en'; break; }
-    }
-    if (!resolved) resolved = 'en';
-  }
-
-  /* Fixa o valor detectado de forma síncrona, antes das primeiras requisições
-     (lib/api.js lê esta chave para o header Accept-Language). */
+function readSaved() {
   try {
-    localStorage.setItem(STORAGE_KEY, resolved);
+    return localStorage.getItem(STORAGE_KEY) || '';
   } catch {
-    /* ignora navegador sem storage */
+    return '';
   }
-  return resolved;
 }
 
-const I18nContext = createContext(null);
+function writeSaved(code) {
+  try {
+    localStorage.setItem(STORAGE_KEY, code);
+  } catch {
+    /* browser without storage */
+  }
+}
+
+function shippedOptions() {
+  return dictionaryLocales().map((item) => ({
+    code: item.code,
+    label: item.code.toUpperCase(),
+    flag: FLAGS[item.code] || '🌐',
+  }));
+}
+
+function optionFromLanguage(row) {
+  return {
+    code: row.code,
+    label: row.native_name || row.name || row.code,
+    flag: FLAGS[row.code] || '🌐',
+  };
+}
 
 function pick(dict, path) {
   return path.split('.').reduce((acc, part) => (acc ? acc[part] : undefined), dict);
 }
 
+function detectLocale(options, defaultCode) {
+  const codes = options.map((item) => item.code);
+
+  const saved = readSaved();
+  if (saved && codes.includes(saved)) return saved;
+
+  const country = detectCountryCode();
+  const native = country ? NATIVE_LANGUAGE_BY_COUNTRY[country] : '';
+  if (native && codes.includes(native)) {
+    writeSaved(native);
+    return native;
+  }
+
+  const langs =
+    typeof navigator !== 'undefined' && navigator.languages?.length
+      ? navigator.languages
+      : [typeof navigator !== 'undefined' ? navigator.language : ''];
+  for (const raw of langs) {
+    const base = String(raw || '').toLowerCase().split(/[-_]/)[0];
+    if (base && codes.includes(base)) {
+      writeSaved(base);
+      return base;
+    }
+  }
+
+  const fallback = codes.includes(defaultCode) ? defaultCode : codes[0] || FALLBACK_CODE;
+  writeSaved(fallback);
+  return fallback;
+}
+
+const I18nContext = createContext(null);
+
 export function I18nProvider({ children }) {
-  const [locale, setLocaleState] = useState(detectLocale);
+  const [options, setOptions] = useState(shippedOptions);
+  const [defaultCode, setDefaultCode] = useState(FALLBACK_CODE);
+  const [locale, setLocaleState] = useState(() => readSaved() || FALLBACK_CODE);
+
+  /* Languages come from the panel (GET /api/catalog/). When the catalog is
+     empty the shipped dictionaries keep the site working. */
+  useEffect(() => {
+    let alive = true;
+    request('/catalog/', { auth: false })
+      .then((data) => {
+        if (!alive) return;
+        const rows = data?.languages || [];
+        const next = rows.length ? rows.map(optionFromLanguage) : shippedOptions();
+        const fallback = (data?.default_language || FALLBACK_CODE).toLowerCase();
+        setOptions(next);
+        setDefaultCode(fallback);
+        setLocaleState(detectLocale(next, fallback));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
 
-  const setLocale = useCallback((code) => {
-    if (!MESSAGES[code]) return;
-    setLocaleState(code);
-    try {
-      localStorage.setItem(STORAGE_KEY, code);
-    } catch {
-      /* ignora navegador sem storage */
-    }
-  }, []);
+  const setLocale = useCallback(
+    (code) => {
+      if (!options.some((item) => item.code === code)) return;
+      setLocaleState(code);
+      writeSaved(code);
+    },
+    [options]
+  );
 
   const value = useMemo(() => {
-    const dict = MESSAGES[locale] || MESSAGES['pt-BR'];
+    const dict =
+      dictionaryFor(locale) || dictionaryFor(defaultCode) || dictionaryFor(FALLBACK_CODE) || {};
+    const base = dictionaryFor(FALLBACK_CODE) || {};
 
     const t = (key, vars) => {
       const found = pick(dict, key);
-      let text = typeof found === 'string' ? found : key;
+      const fallback = pick(base, key);
+      let text =
+        typeof found === 'string' ? found : typeof fallback === 'string' ? fallback : key;
       if (vars) {
         Object.entries(vars).forEach(([k, v]) => {
           text = text.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
@@ -103,17 +147,14 @@ export function I18nProvider({ children }) {
       const num = Number(amount);
       if (!Number.isFinite(num)) return '';
       try {
-        return new Intl.NumberFormat(locale, {
-          style: 'currency',
-          currency,
-        }).format(num);
+        return new Intl.NumberFormat(locale, { style: 'currency', currency }).format(num);
       } catch {
         return `${currency} ${num.toFixed(2)}`;
       }
     };
 
-    return { locale, setLocale, t, formatDate, formatNumber, formatMoney, locales: LOCALES };
-  }, [locale, setLocale]);
+    return { locale, setLocale, t, formatDate, formatNumber, formatMoney, locales: options };
+  }, [locale, options, setLocale, defaultCode]);
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }

@@ -10,6 +10,8 @@ import {
   productToPayload, productImage,
 } from '../../lib/store';
 import { flagOf } from '../../lib/market';
+import useUnitCatalog from '../../lib/useUnitCatalog';
+import UnitSelect, { resolveUnitCode } from '../../components/UnitSelect';
 import {
   inputCls, labelCls, btnGold, btnGhost, btnDanger, btnSection,
   Modal, SectionHeader, FormSection, ErrorBox,
@@ -25,7 +27,6 @@ const MAX_VIDEO_MB = 50;
 const MAX_VIDEOS = 2;
 const VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime', 'video/ogg'];
 
-/* Status pill — same visual pattern used by Gifts and Affiliate Stores. */
 const STATUS_COLORS = {
   Ativo: 'border-green-800 bg-green-950/40 text-green-300',
   Inativo: 'border-neutral-700 bg-neutral-900 text-neutral-400',
@@ -52,16 +53,11 @@ function storeDomains(store) {
     .filter(Boolean);
 }
 
-/*
- * Same rule as the backend (store.services.resolve_store): first the domain
- * registered on the store, then the regex (url_pattern) and finally the
- * official website.
- */
 function detectStore(url, stores) {
   const raw = String(url || '').trim();
   if (!raw) return null;
-  const host = hostOf(raw);
 
+  const host = hostOf(raw);
   if (host) {
     for (const store of stores || []) {
       for (const domain of storeDomains(store)) {
@@ -91,11 +87,6 @@ function detectStore(url, stores) {
 
 /* ------------------------------ media helpers ------------------------------ */
 
-/*
- * Builds a cover (JPEG) from the first frame of the video, in the browser.
- * If the browser cannot decode the file, returns null — the video is uploaded
- * anyway and the site uses the video frame itself as thumbnail.
- */
 function generateVideoPoster(file) {
   return new Promise((resolve) => {
     if (typeof document === 'undefined') {
@@ -171,13 +162,13 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
     keywords: initial?.keywords || '',
     reference_price: initial?.preco_valor || '',
     is_active: initial?.is_active !== false,
-    /* Characteristics in Key/Value form. `chave` accepts free text; `attribute`
-       is the catalog id when the key came from a suggestion. The value may be
-       empty: the characteristic is registered even without a value. */
+    /* Characteristics. `valor` aceita SOMENTE número (ou "55 x 70 x 180");
+       a unidade vem do combobox ao lado. */
     specifications: (initial?.specs || []).map((s) => ({
       attribute: s.attribute || '',
       chave: s.nome || s.chave || '',
       valor: s.valor || '',
+      unidade: s.unidade || '',
     })),
     affiliate_links: (initial?.links || []).map((l) => ({
       store: l.loja_slug || '',
@@ -194,6 +185,9 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
 
+  /* Units catalog (backend truth) for the unit combobox. */
+  const { groups: unitGroups } = useUnitCatalog();
+
   /* Specification combos for the chosen category */
   const [templates, setTemplates] = useState([]);
   const [templatesReload, setTemplatesReload] = useState(0);
@@ -201,17 +195,8 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
   const [comboDialog, setComboDialog] = useState(false);
   const [comboBusy, setComboBusy] = useState(false);
   const [comboError, setComboError] = useState(null);
-  /* Success/failure message for the combo save (outside the dialog). */
-  const [comboStatus, setComboStatus] = useState(null); // { tone: 'ok' | 'err', text }
+  const [comboStatus, setComboStatus] = useState(null);
 
-  /*
-   * Product media in a SINGLE ordered list: images and videos mixed together,
-   * in the order they appear on the site. Each item is one of:
-   *   { kind: 'image', saved: true,  id, url, alt_text }
-   *   { kind: 'image', saved: false, key, file, preview, alt_text }
-   *   { kind: 'video', saved: true,  id, url, poster_url, alt_text }
-   *   { kind: 'video', saved: false, key, file, preview, poster }
-   */
   const [media, setMedia] = useState(() => {
     const list = [];
     (initial?.image_items || []).forEach((image) => {
@@ -238,8 +223,8 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
     list.sort((a, b) => a.position - b.position || a.id - b.id);
     return list;
   });
+
   const [mediaBusy, setMediaBusy] = useState(false);
-  /* Drag of the frames (images and videos together). */
   const [draggingMedia, setDraggingMedia] = useState(-1);
   const [dropTarget, setDropTarget] = useState(-1);
 
@@ -247,7 +232,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
   const videosRef = useRef(null);
   const previewsRef = useRef([]);
 
-  /* Key/Value grid: keyboard arrows move across rows and columns. */
   const specsListRef = useRef(null);
   const grid = useGridNavigation(specsListRef);
 
@@ -273,8 +257,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
     }));
   };
 
-  /* When the URL is pasted/changed, the store is detected automatically from
-     the domain or the regex registered on the store (same rule as backend). */
   const setLink = (index, key, value) =>
     setForm((current) => ({
       ...current,
@@ -318,7 +300,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
         if (!alive) return;
         const rows = list || [];
         setAttributes(rows);
-        // Reuse the keys that came with the product to recognise the attribute
         setForm((current) => ({
           ...current,
           specifications: current.specifications.map((spec) => {
@@ -326,7 +307,14 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
             const found = rows.find(
               (a) => a.name.toLowerCase() === String(spec.chave || '').trim().toLowerCase()
             );
-            return found ? { ...spec, attribute: found.id, chave: found.name } : spec;
+            return found
+              ? {
+                  ...spec,
+                  attribute: found.id,
+                  chave: found.name,
+                  unidade: spec.unidade || resolveUnitCode(found.unit, unitGroups),
+                }
+              : spec;
           }),
         }));
       })
@@ -357,7 +345,10 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
   const addSpec = () =>
     setForm((current) => ({
       ...current,
-      specifications: [...current.specifications, { attribute: '', chave: '', valor: '' }],
+      specifications: [
+        ...current.specifications,
+        { attribute: '', chave: '', valor: '', unidade: '' },
+      ],
     }));
 
   const removeSpec = (index) =>
@@ -374,8 +365,16 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
       ),
     }));
 
+  const setSpecUnit = (index, value) =>
+    setForm((current) => ({
+      ...current,
+      specifications: current.specifications.map((spec, idx) =>
+        idx === index ? { ...spec, unidade: value } : spec
+      ),
+    }));
+
   /* Free-text key: when the text matches a catalog key, the attribute is
-     linked (gains unit and type); otherwise it stays free text. */
+     linked and the unit of the catalog fills the combobox. */
   const setSpecKey = (index, value) =>
     setForm((current) => ({
       ...current,
@@ -385,13 +384,20 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
         const match = cleaned
           ? attributes.find((a) => a.name.toLowerCase() === cleaned)
           : null;
-        return { ...spec, chave: value, attribute: match ? match.id : '' };
+        return {
+          ...spec,
+          chave: value,
+          attribute: match ? match.id : '',
+          unidade: resolveUnitCode(match?.unit, unitGroups) || spec.unidade || '',
+        };
       }),
     }));
 
-  /* Reordering of the characteristics: drag by the handle or ↑/↓ arrows. */
   const moveSpec = (from, to) =>
-    setForm((current) => ({ ...current, specifications: moveItem(current.specifications, from, to) }));
+    setForm((current) => ({
+      ...current,
+      specifications: moveItem(current.specifications, from, to),
+    }));
 
   const order = useRowOrder({ total: form.specifications.length, onMove: moveSpec });
 
@@ -404,7 +410,7 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
       const created = await createAttribute({
         name,
         category: form.category,
-        unit: '',
+        unit: row?.unidade || '',
         value_type: 'text',
       });
       setAttrReload((value) => value + 1);
@@ -437,6 +443,7 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
           attribute: item.attribute || '',
           chave: item.nome || item.key || '',
           valor: item.default_value || '',
+          unidade: item.unidade || item.unit || '',
         }))
         .filter((item) => item.chave && !existing.has(item.chave.trim().toLowerCase()));
       return { ...current, specifications: [...base, ...additions] };
@@ -458,6 +465,7 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
         items: rows.map((spec, index) => ({
           attribute: spec.attribute || null,
           key: String(spec.chave).trim(),
+          unit: spec.unidade || '',
           default_value: String(spec.valor || '').trim(),
           position: index,
         })),
@@ -501,7 +509,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
         setError(`${file.name}: acima do limite de ${MAX_IMAGE_MB} MB.`);
         continue;
       }
-
       if (!initial) {
         const preview = URL.createObjectURL(file);
         previewsRef.current.push(preview);
@@ -518,7 +525,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
         ]);
         continue;
       }
-
       setMediaBusy(true);
       try {
         const created = await uploadProductImage(initial.id, file);
@@ -563,7 +569,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
         setError(`${file.name}: acima do limite de ${MAX_VIDEO_MB} MB.`);
         continue;
       }
-
       if (!initial) {
         const preview = URL.createObjectURL(file);
         previewsRef.current.push(preview);
@@ -582,7 +587,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
         ]);
         continue;
       }
-
       setMediaBusy(true);
       try {
         const poster = await generateVideoPoster(file);
@@ -618,7 +622,9 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
       if (item.kind === 'video') await deleteProductVideo(initial.id, item.id);
       else await deleteProductImage(initial.id, item.id);
       setMedia((list) =>
-        list.filter((entry) => !(entry.saved && entry.kind === item.kind && entry.id === item.id))
+        list.filter(
+          (entry) => !(entry.saved && entry.kind === item.kind && entry.id === item.id)
+        )
       );
     } catch (err) {
       setError(err);
@@ -627,8 +633,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
     }
   }
 
-  /* Reorders the mixed list. On a saved product the order is persisted right
-     away; on a new product it goes with the product save. */
   async function moveMedia(from, to) {
     if (from === to || from < 0 || to < 0 || from >= mediaCount || to >= mediaCount) return;
     const previous = media;
@@ -636,7 +640,9 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
     setMedia(list);
     if (!initial) return;
 
-    const saved = list.filter((entry) => entry.saved).map((entry) => ({ type: entry.kind, id: entry.id }));
+    const saved = list
+      .filter((entry) => entry.saved)
+      .map((entry) => ({ type: entry.kind, id: entry.id }));
     if (!saved.length) return;
     try {
       await orderProductMedia(initial.id, saved);
@@ -654,7 +660,12 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
   /* categories grouped by segment */
   const rootSlugs = useMemo(() => new Set(segments.map((s) => s.slug)), [segments]);
   const grouped = useMemo(
-    () => new Set(segments.flatMap((s) => categories.filter((c) => c.parent === s.slug).map((c) => c.slug))),
+    () =>
+      new Set(
+        segments.flatMap((s) =>
+          categories.filter((c) => c.parent === s.slug).map((c) => c.slug)
+        )
+      ),
     [segments, categories]
   );
   const loose = categories.filter((c) => !rootSlugs.has(c.slug) && !grouped.has(c.slug));
@@ -662,9 +673,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
   async function submit(event) {
     event.preventDefault();
 
-    /* The "Salvar como combo" dialog opens inside this form. Nothing that
-       happens in it may trigger the product save — that was what closed the
-       modal and gave the impression of a page refresh. */
     if (comboDialog) return;
     if (event?.target?.closest?.('[data-prompt-dialog]')) return;
 
@@ -681,9 +689,15 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
     try {
       const payload = productToPayload(form, attributes);
 
-      /* The backend identifies the store from the URL (registered domain or
-         store regex). Sending the URL even without a chosen store means the
-         link is no longer silently dropped and gets recognised and saved. */
+      /* A unidade escolhida no combobox vai junto de cada característica. */
+      const specsWithUnit = form.specifications.filter(
+        (s) => String(s.chave || '').trim() !== ''
+      );
+      payload.specifications = (payload.specifications || []).map((item, index) => ({
+        ...item,
+        unit: specsWithUnit[index]?.unidade || '',
+      }));
+
       payload.affiliate_links = (form.affiliate_links || [])
         .filter((link) => String(link.url || '').trim())
         .map((link, index) => ({
@@ -701,8 +715,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
 
       const finalId = initial?.id || saved?.id;
 
-      /* Media: pending files are uploaded now, in list order; at the end the
-         full order (images + videos) is persisted in a single call. */
       const finalOrder = [];
       let index = 0;
 
@@ -739,7 +751,7 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
 
   const specCount = form.specifications.length;
 
-    return (
+  return (
     <form onSubmit={submit} className="space-y-5">
       <ErrorBox error={error} />
 
@@ -969,7 +981,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
                     />
                   )}
 
-                  {/* Badge: cover (first image) or video */}
                   {isVideo ? (
                     <span className="absolute left-1 top-1 inline-flex items-center gap-1 rounded bg-black/70 px-1 text-[10px] font-semibold text-[#D4AF37]">
                       <Play className="h-2.5 w-2.5" strokeWidth={2.4} />
@@ -980,6 +991,7 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
                       {isCover ? 'capa' : index + 1}
                     </span>
                   )}
+
                   {!item.saved && (
                     <span className="absolute right-1 top-1 rounded bg-black/70 px-1 text-[10px] text-[#D4AF37]">
                       nova
@@ -1024,7 +1036,7 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
       <FormSection
         title="Especificações técnicas"
         count={`${specCount} característica(s)`}
-        hint="Chave / valor. O valor é opcional: a característica pode ser registrada agora e completada depois. Setas ↑/↓ mudam de linha e ←/→ alternam entre Chave e Valor (com o cursor no início/fim do texto)."
+        hint="Chave / valor. O valor é SOMENTE número — a unidade de medida vem do combobox ao lado (cm, L, kg, °C, BRL...). Para dimensões use 55 x 70 x 180. O valor é opcional."
         action={
           <button type="button" onClick={addSpec} className={btnSection}>
             + Adicionar característica
@@ -1056,7 +1068,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
               </option>
             ))}
           </select>
-
           <button
             type="button"
             onClick={() => {
@@ -1069,7 +1080,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
           >
             Salvar como combo
           </button>
-
           {comboStatus && (
             <span
               role="status"
@@ -1097,11 +1107,11 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
         <div ref={specsListRef} onKeyDown={grid.onKeyDown} className="space-y-1">
           {form.specifications.map((spec, index) => {
             const attribute = attributes.find((a) => a.id === spec.attribute);
+            const unitCode = spec.unidade || resolveUnitCode(attribute?.unit, unitGroups);
             const missingValue = String(spec.chave || '').trim() && !String(spec.valor || '').trim();
             return (
               <div key={index} {...order.rowProps(index)} className={order.rowClass(index)}>
                 <div className="flex items-start gap-1.5">
-                  {/* Drag handle: repositions the row with the mouse. */}
                   <DragHandle order={order} index={index} />
 
                   <input
@@ -1125,12 +1135,19 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
                     value={spec.valor}
                     onChange={(event) => setSpecValue(index, event.target.value)}
                     placeholder="Valor (opcional)"
+                    inputMode="decimal"
                     data-cell={`${index}:1`}
                     data-total={specCount}
                     data-columns={2}
                   />
 
-                  {/* ↑/↓ arrows only on the selected row. */}
+                  <UnitSelect
+                    groups={unitGroups}
+                    value={unitCode}
+                    onChange={(next) => setSpecUnit(index, next)}
+                    className={`${inputCls} !w-44 shrink-0`}
+                  />
+
                   <OrderArrows order={order} index={index} total={specCount} />
 
                   <button
@@ -1144,15 +1161,12 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
                   >
                     + catálogo
                   </button>
+
                   <button type="button" onClick={() => removeSpec(index)} className={btnDanger}>
                     ✕
                   </button>
                 </div>
-                {attribute?.unit && (
-                  <p className="text-[11px] text-neutral-600">
-                    Chave do catálogo — unidade: {attribute.unit}
-                  </p>
-                )}
+
                 {missingValue && (
                   <p className="text-[11px] text-yellow-500/80">
                     Sem valor — a característica será salva com valor nulo.
@@ -1279,7 +1293,6 @@ function ProductForm({ initial, categories, stores, segments, markets, onCancel,
         </button>
       </div>
 
-      {/* SAVE AS COMBO */}
       {comboDialog && (
         <PromptDialog
           title="Salvar combo de especificações"
@@ -1327,9 +1340,7 @@ function ConfirmDelete({ product, busy, error, onCancel, onConfirm }) {
             </p>
           </div>
         </div>
-
         <ErrorBox error={error} />
-
         <div className="flex justify-end gap-3">
           <button type="button" onClick={onCancel} disabled={busy} className={btnGhost}>
             Cancelar
@@ -1361,8 +1372,8 @@ export default function ProductsSection() {
   const [categoryFilter, setCategoryFilter] = useState('');
   const [marketFilter, setMarketFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('todos');
-  const [editing, setEditing] = useState(undefined); // undefined | null | product
-  const [deleting, setDeleting] = useState(null); // product waiting for confirmation
+  const [editing, setEditing] = useState(undefined);
+  const [deleting, setDeleting] = useState(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState(null);
   const [message, setMessage] = useState('');
@@ -1386,17 +1397,14 @@ export default function ProductsSection() {
   const categoryOptions = useMemo(() => {
     const groups = new Set(categories.map((c) => c.parent).filter(Boolean));
     const map = new Map();
-
     categories.forEach((category) => {
       const isGroup = category.kind ? category.kind === 'grupo' : groups.has(category.slug);
       if (!isGroup) map.set(category.slug, category.nome);
     });
-
     products.forEach((product) => {
       if (!product.categoria_slug || map.has(product.categoria_slug)) return;
       map.set(product.categoria_slug, product.categoria || product.categoria_slug);
     });
-
     return [...map.entries()]
       .map(([slug, nome]) => ({ slug, nome }))
       .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));

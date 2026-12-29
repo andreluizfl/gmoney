@@ -9,6 +9,18 @@ from rest_framework.routers import DefaultRouter
 from articles.views import ArticleViewSet
 from audit.views import AuditLogViewSet
 from gift.views import GiftPanelViewSet, GiftViewSet
+from localization.languages_api import (
+    ContentTranslateView,
+    LanguageAdminViewSet,
+    TranslateTextView,
+)
+from localization.regions_api import (
+    RegionAdminViewSet,
+    SiteLanguageView,
+    TerritoryDetailView,
+    TerritoryListView,
+)
+from localization.units.views import CurrencyRatesView, UnitCatalogView, UnitConvertView
 from localization.views import CatalogView, LanguageViewSet, LocaleView, RegionViewSet
 from markets.views import MarketViewSet
 from products.views import (
@@ -38,6 +50,8 @@ router.register("articles", ArticleViewSet, basename="articles")
 router.register("markets", MarketViewSet, basename="markets")
 router.register("languages", LanguageViewSet, basename="languages")
 router.register("regions", RegionViewSet, basename="regions")
+router.register("localization/regions", RegionAdminViewSet, basename="localization-regions")
+router.register("localization/languages", LanguageAdminViewSet, basename="localization-languages")
 router.register("audit-logs", AuditLogViewSet, basename="audit-logs")
 
 urlpatterns = [
@@ -45,14 +59,35 @@ urlpatterns = [
     path("api/home/", HomepageView.as_view(), name="homepage"),
     path("api/locale/", LocaleView.as_view(), name="locale"),
     path("api/catalog/", CatalogView.as_view(), name="catalog"),
+    # Unit engine: catalog (selector + country profiles),
+    # conversion to the target country and daily exchange rates.
+    path("api/localization/units/", UnitCatalogView.as_view(), name="unit-catalog"),
+    path("api/localization/units/convert/", UnitConvertView.as_view(), name="unit-convert"),
+    path("api/localization/rates/", CurrencyRatesView.as_view(), name="currency-rates"),
+    # Markets: world list for the picker, CLDR defaults per country and the
+    # site default language (Settings section).
+    path("api/localization/territories/", TerritoryListView.as_view(), name="territory-list"),
+    path(
+        "api/localization/territories/<str:code>/",
+        TerritoryDetailView.as_view(),
+        name="territory-detail",
+    ),
+    path("api/localization/site-language/", SiteLanguageView.as_view(), name="site-language"),
+    # Content translation: free providers (MyMemory, Lingva, LibreTranslate).
+    path("api/localization/translate/", TranslateTextView.as_view(), name="translate-text"),
+    path(
+        "api/localization/content/translate/",
+        ContentTranslateView.as_view(),
+        name="translate-content",
+    ),
     path("api/auth/login/", LoginView.as_view(), name="rest_login"),
     path("api/auth/logout/", LogoutView.as_view(), name="rest_logout"),
     path("api/auth/user/", UserDetailsView.as_view(), name="rest_user_details"),
-    # Rastreio de cliques: /go/ conta e redireciona; /stats/ alimenta o dashboard.
+    # Click tracking: /go/ counts and redirects; /stats/ feeds the dashboard.
     path("api/links/stats/", affiliate_link_stats, name="affiliate-link-stats"),
     path("api/links/<int:pk>/go/", affiliate_link_go, name="affiliate-link-go"),
-    # Visitas às fichas de produto. Precisam vir ANTES do router de "products",
-    # senão /api/products/stats/ cairia na rota de detalhe (lookup por pk).
+    # Product page visits. They must come BEFORE the "products" router,
+    # otherwise /api/products/stats/ would fall into the detail route.
     path("api/products/stats/", product_stats, name="product-stats"),
     path("api/products/<uuid:pk>/view/", product_view, name="product-view"),
     path("api/", include(router.urls)),

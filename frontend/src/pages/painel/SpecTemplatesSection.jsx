@@ -4,6 +4,8 @@ import {
   fetchSpecTemplates, createSpecTemplate, updateSpecTemplate, deleteSpecTemplate,
   fetchCategories, fetchAttributes,
 } from '../../lib/store';
+import useUnitCatalog from '../../lib/useUnitCatalog';
+import UnitSelect, { resolveUnitCode } from '../../components/UnitSelect';
 import {
   inputCls, labelCls, btnGold, btnGhost, btnDanger, btnSection,
   Modal, SectionHeader, FormSection, ErrorBox, PendingEndpoint,
@@ -31,13 +33,15 @@ function TemplateForm({ template, categories, onCancel, onSaved }) {
       attribute: item.attribute || '',
       chave: item.nome || item.key || '',
       default_value: item.default_value || '',
+      unidade: item.unit || '',
     })),
   }));
+
   const [attributes, setAttributes] = useState([]);
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
+  const { groups: unitGroups } = useUnitCatalog();
 
-  /* Key/Value grid: keyboard arrows move across rows and columns. */
   const itemsListRef = useRef(null);
   const grid = useGridNavigation(itemsListRef);
 
@@ -60,7 +64,7 @@ function TemplateForm({ template, categories, onCancel, onSaved }) {
   const addItem = () =>
     setForm((current) => ({
       ...current,
-      items: [...current.items, { attribute: '', chave: '', default_value: '' }],
+      items: [...current.items, { attribute: '', chave: '', default_value: '', unidade: '' }],
     }));
 
   const removeItem = (index) =>
@@ -82,11 +86,15 @@ function TemplateForm({ template, categories, onCancel, onSaved }) {
         if (idx !== index) return item;
         const cleaned = value.trim().toLowerCase();
         const match = cleaned ? attributes.find((a) => a.name.toLowerCase() === cleaned) : null;
-        return { ...item, chave: value, attribute: match ? match.id : '' };
+        return {
+          ...item,
+          chave: value,
+          attribute: match ? match.id : '',
+          unidade: resolveUnitCode(match?.unit, unitGroups) || item.unidade || '',
+        };
       }),
     }));
 
-  /* Reordering: drag by the handle or ↑/↓ arrows on the selected row. */
   const moveItemRow = (from, to) =>
     setForm((current) => ({ ...current, items: moveItem(current.items, from, to) }));
 
@@ -95,6 +103,7 @@ function TemplateForm({ template, categories, onCancel, onSaved }) {
   async function submit(event) {
     event.preventDefault();
     setError(null);
+
     if (!form.name.trim()) {
       setError('Informe o nome do combo.');
       return;
@@ -104,12 +113,12 @@ function TemplateForm({ template, categories, onCancel, onSaved }) {
       return;
     }
 
-    /* The position sent is the visual order of the list (already reordered). */
     const items = form.items
       .filter((item) => String(item.chave || '').trim())
       .map((item, index) => ({
         attribute: item.attribute || null,
         key: String(item.chave).trim(),
+        unit: item.unidade || '',
         default_value: String(item.default_value || '').trim(),
         position: index,
       }));
@@ -189,7 +198,7 @@ function TemplateForm({ template, categories, onCancel, onSaved }) {
       <FormSection
         title="Características do combo"
         count={`${itemCount} característica(s)`}
-        hint="A ordem das características é a ordem em que o combo é aplicado no produto. O valor sugerido é opcional. Setas ↑/↓ mudam de linha e ←/→ alternam entre Chave e Valor."
+        hint="A ordem das características é a ordem em que o combo é aplicado no produto. O valor sugerido é SOMENTE número; a unidade vem do combobox ao lado e é levada junto ao aplicar o combo. Setas ↑/↓ mudam de linha."
         action={
           <button type="button" onClick={addItem} className={btnSection}>
             + Adicionar característica
@@ -205,10 +214,10 @@ function TemplateForm({ template, categories, onCancel, onSaved }) {
         <div ref={itemsListRef} onKeyDown={grid.onKeyDown} className="space-y-1">
           {form.items.map((item, index) => {
             const attribute = attributes.find((a) => a.id === item.attribute);
+            const unitCode = item.unidade || resolveUnitCode(attribute?.unit, unitGroups);
             return (
               <div key={index} {...order.rowProps(index)} className={order.rowClass(index)}>
                 <div className="flex items-start gap-1.5">
-                  {/* Drag handle: repositions the item with the mouse. */}
                   <DragHandle order={order} index={index} />
 
                   <input
@@ -232,26 +241,29 @@ function TemplateForm({ template, categories, onCancel, onSaved }) {
                     value={item.default_value}
                     onChange={(event) => setItem(index, 'default_value', event.target.value)}
                     placeholder="Valor sugerido (opcional)"
+                    inputMode="decimal"
                     data-cell={`${index}:1`}
                     data-total={itemCount}
                     data-columns={2}
                   />
 
-                  {/* ↑/↓ arrows only on the selected row. */}
+                  <UnitSelect
+                    groups={unitGroups}
+                    value={unitCode}
+                    onChange={(next) => setItem(index, 'unidade', next)}
+                    className={`${inputCls} !w-44 shrink-0`}
+                  />
+
                   <OrderArrows order={order} index={index} total={itemCount} />
 
                   <button type="button" onClick={() => removeItem(index)} className={btnDanger}>
                     ✕
                   </button>
                 </div>
-                {attribute?.unit && (
-                  <p className="text-[11px] text-neutral-600">
-                    Chave do catálogo — unidade: {attribute.unit}
-                  </p>
-                )}
               </div>
             );
           })}
+
           {form.items.length === 0 && (
             <p className="text-xs text-neutral-500">
               Nenhuma característica. Use "+ Adicionar característica".
@@ -294,19 +306,16 @@ function TemplateForm({ template, categories, onCancel, onSaved }) {
 export default function SpecTemplatesSection() {
   const { data, loading, error, reload } = useAsync(() => fetchSpecTemplates(), []);
   const { data: catsData } = useAsync(() => fetchCategories(), []);
-
-  const [openTemplate, setOpenTemplate] = useState(undefined); // undefined | null | template
+  const [openTemplate, setOpenTemplate] = useState(undefined);
   const [deleting, setDeleting] = useState(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState(null);
   const [message, setMessage] = useState('');
 
-  /* Filtros da lista */
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('todos');
 
-  /* Ordem alfabética pelo nome do combo (não há mais posição manual). */
   const templates = useMemo(
     () =>
       [...(data || [])].sort((a, b) =>
@@ -323,7 +332,6 @@ export default function SpecTemplatesSection() {
       .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
   }, [catsData]);
 
-  /* Categorias que realmente têm combo cadastrado — evita filtro vazio. */
   const categoryOptions = useMemo(() => {
     const mapa = new Map();
     templates.forEach((t) => {
@@ -338,14 +346,11 @@ export default function SpecTemplatesSection() {
 
   const visible = useMemo(() => {
     let list = templates;
-
     if (categoryFilter) list = list.filter((t) => t.category === categoryFilter);
     if (statusFilter === 'ativo') list = list.filter((t) => t.is_active !== false);
     if (statusFilter === 'inativo') list = list.filter((t) => t.is_active === false);
-
     const term = search.trim().toLowerCase();
     if (term) list = list.filter((t) => String(t.name || '').toLowerCase().includes(term));
-
     return list;
   }, [templates, categoryFilter, statusFilter, search]);
 
@@ -359,7 +364,6 @@ export default function SpecTemplatesSection() {
   }
 
   const pending = error && (error.status === 404 || error.status === 405);
-
   if (pending) {
     return (
       <section className="space-y-4">
@@ -524,6 +528,7 @@ export default function SpecTemplatesSection() {
                           className="rounded border border-neutral-800 px-1.5 py-0.5 text-[11px] text-neutral-400"
                         >
                           {item.nome || item.key}
+                          {item.unidade ? ` (${item.unidade})` : ''}
                         </span>
                       ))}
                       {(template.items || []).length === 0 && '—'}
